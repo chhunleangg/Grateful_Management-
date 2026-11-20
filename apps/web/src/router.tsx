@@ -21,6 +21,9 @@ const ShipmentFormPage = lazy(() =>
 const SealPlansPage = lazy(() =>
   import('./pages/SealPlansPage').then((m) => ({ default: m.SealPlansPage })),
 );
+const DriversPage = lazy(() =>
+  import('./pages/drivers/DriversPage').then((m) => ({ default: m.DriversPage })),
+);
 const ClientsPage = lazy(() =>
   import('./pages/ClientsPage').then((m) => ({ default: m.ClientsPage })),
 );
@@ -393,6 +396,7 @@ export const router = createBrowserRouter([
       { path: 'plans/new', element: guard('shipments:write', <ShipmentFormPage />) },
       { path: 'plans/:id', element: guard('shipments:read', <ShipmentFormPage />) },
       { path: 'seal-plans', element: guard('sealplans:read', <SealPlansPage />) },
+      { path: 'drivers', element: guard('drivers:read', <DriversPage />) },
       {
         // CO: CO Plans and Breakdown, the sidebar dropdown.
         path: 'co',

@@ -125,9 +125,16 @@ describe('Sidebar', () => {
     expect(links()).not.toContain('Record Summary');
   });
 
-  it('gives a Customs Broker only Shipping Plans, Credit Note and Operations', () => {
+  it('gives a Customs Broker only Shipping Plans, Seal Plans, Drivers, Credit Note and Operations', () => {
     renderAs('CUSTOMS_BROKER');
-    expect(links()).toEqual(['Import Plans', 'Export Plans', 'Credit Note', 'Operations']);
+    expect(links()).toEqual([
+      'Import Plans',
+      'Export Plans',
+      'Seal Plans',
+      'Drivers',
+      'Credit Note',
+      'Operations',
+    ]);
   });
 
   it('hides staff management from Viewers', () => {

@@ -33,6 +33,11 @@ export function ReceiptsPage() {
     month: params.get('month') || undefined,
   };
   const list = useReceipts(q);
+  // Cancelled receipts don't count; null when the page has none issued.
+  const issued = (list.data?.data ?? []).filter((r) => r.status !== 'VOID');
+  const pageTotal = issued.length
+    ? issued.reduce((a, r) => a + Number(r.amount), 0).toFixed(2)
+    : null;
   const set = (k: string, v: string) => {
     const next = new URLSearchParams(params);
     if (v) next.set(k, v);
@@ -188,7 +193,16 @@ export function ReceiptsPage() {
             {...list.data.meta}
             onPage={(p) => set('page', String(p))}
             onPageSize={(n) => set('pageSize', String(n))}
-          />
+          >
+            {pageTotal !== null && (
+              <span className={b.small} style={{ marginTop: 0 }}>
+                Issued on this page:{' '}
+                <b style={{ color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
+                  {fmtMoney(pageTotal)}
+                </b>
+              </span>
+            )}
+          </Pager>
         )}
       </div>
     </section>

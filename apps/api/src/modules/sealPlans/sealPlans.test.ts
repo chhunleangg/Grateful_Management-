@@ -217,6 +217,52 @@ describe('seal plans', () => {
     expect(missing.status).toBe(404);
   });
 
+  it('lets the customs broker verify seals, and a changed seal clears it', async () => {
+    const created = await request(app)
+      .post('/api/v1/shipments')
+      .set(await as('OPERATOR'))
+      .send(exportShipment());
+    const shipmentId = created.body.id as string;
+    const target = { shipmentId, containerNo: 'CSNU9538620' };
+
+    // Operations can't verify; the broker can't while the customs seal is missing.
+    const operator = await request(app)
+      .post('/api/v1/seal-plans/verify')
+      .set(await as('OPERATOR'))
+      .send({ ...target, verified: true });
+    expect(operator.status).toBe(403);
+    const noSeal = await request(app)
+      .post('/api/v1/seal-plans/verify')
+      .set(await as('CUSTOMS_BROKER'))
+      .send({ ...target, verified: true });
+    expect(noSeal.status).toBe(422);
+
+    await request(app)
+      .put(`/api/v1/seal-plans/${shipmentId}/CSNU9538620`)
+      .set(await as('OPERATOR'))
+      .send({ linerSeal: '34051148', customsSeal: 'KH-778812', loadingDate: '2026-09-09' });
+    const ok = await request(app)
+      .post('/api/v1/seal-plans/verify')
+      .set(await as('CUSTOMS_BROKER'))
+      .send({ ...target, verified: true });
+    expect(ok.status).toBe(204);
+    const [row] = await list({ year: 2026 });
+    expect(row?.sealVerifiedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(row?.sealVerifiedBy).toBeTruthy();
+
+    // Saving other details keeps it; changing a seal clears it.
+    await request(app)
+      .put(`/api/v1/seal-plans/${shipmentId}/CSNU9538620`)
+      .set(await as('OPERATOR'))
+      .send({ linerSeal: '34051148', customsSeal: 'KH-778812', truckNo: '4A-8276' });
+    expect((await list({ year: 2026 }))[0]?.sealVerifiedAt).toBeTruthy();
+    await request(app)
+      .put(`/api/v1/seal-plans/${shipmentId}/CSNU9538620`)
+      .set(await as('OPERATOR'))
+      .send({ linerSeal: '34051148', customsSeal: 'KH-000001', truckNo: '4A-8276' });
+    expect((await list({ year: 2026 }))[0]?.sealVerifiedAt).toBeNull();
+  });
+
   it('exports the filtered list as the SEAL PLAN workbook', async () => {
     const created = await request(app)
       .post('/api/v1/shipments')

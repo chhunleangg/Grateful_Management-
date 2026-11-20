@@ -86,7 +86,24 @@ export interface SealPlanRow {
   loadingDate: string | null;
   depot: string | null;
   other: string | null;
+  /** When the broker verified the seals (ISO timestamp); null while not verified. */
+  sealVerifiedAt: string | null;
+  sealVerifiedBy: string | null;
 }
+
+/** Verify or un-verify a container's seals: a shipment's container, or a blank plan by id. */
+export const sealVerifySchema = z
+  .object({
+    verified: z.boolean(),
+    id: z.string().uuid().optional(),
+    shipmentId: z.string().uuid().optional(),
+    containerNo: containerNo.optional(),
+  })
+  .refine((v) => !!v.id || (!!v.shipmentId && !!v.containerNo), {
+    message: 'Give the plan id, or the shipment and container no.',
+  });
+export type SealVerifyInput = z.input<typeof sealVerifySchema>;
+export type SealVerifyValues = z.output<typeof sealVerifySchema>;
 
 /** An export CY/CY shipment offered by "+ New Seal Plan". */
 export interface SealPlanShipmentOption {

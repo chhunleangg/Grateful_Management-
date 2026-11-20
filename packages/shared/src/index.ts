@@ -23,3 +23,4 @@ export * from './schemas/reports';
 export * from './schemas/mih';
 export * from './schemas/co';
 export * from './quotationText';
+export * from './schemas/fleet';

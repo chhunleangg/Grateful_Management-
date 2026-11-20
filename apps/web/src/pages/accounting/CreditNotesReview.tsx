@@ -7,10 +7,11 @@ import { ErrorBanner, Modal, Pager, ui } from '../../components/ui';
 import { SearchBox } from '../../components/SearchBox';
 import { DirectionToggle } from '../../components/DirectionToggle';
 import { useToast } from '../../components/Toast';
-import { fmtDateFull, fmtMoney } from '../../lib/format';
+import { fmtMoney } from '../../lib/format';
 import { icons } from '../../layout/icons';
 import s from './CreditNotesReview.module.css';
 import { ReviewTabs } from './ReviewTabs';
+import { ClientCell, DeclareCell, ShipmentCell } from './reviewCells';
 
 /** CHECKED is stored as before and shown as "Approved". */
 export const REVIEW: Record<CreditNoteReviewStatus, { label: string; cls: string }> = {
@@ -175,28 +176,24 @@ export function CreditNotesReview() {
             <thead>
               <tr>
                 <th>No.</th>
-                <th>Client</th>
-                <th>Type</th>
-                <th>Declare No.</th>
-                <th>Date</th>
-                <th>Quantity</th>
-                <th>Port</th>
-                <th>Shipment by</th>
-                <th className={s.num}>Clear fee</th>
+                <th>Client · Type</th>
+                <th>Declare No. · Date</th>
+                <th>Shipment</th>
+                <th className={s.right}>Clear fee</th>
                 <th>Status</th>
               </tr>
             </thead>
             <tbody>
               {list.isLoading && (
                 <tr>
-                  <td colSpan={10} className={s.empty}>
+                  <td colSpan={6} className={s.empty}>
                     Loading…
                   </td>
                 </tr>
               )}
               {list.data?.data.length === 0 && (
                 <tr>
-                  <td colSpan={10} className={s.empty}>
+                  <td colSpan={6} className={s.empty}>
                     <span className={s.emptyIcon}>
                       {icons.creditnote({ width: 22, height: 22 })}
                     </span>
@@ -218,21 +215,19 @@ export function CreditNotesReview() {
                 >
                   <td className={s.muted}>{(q.page - 1) * q.pageSize + i + 1}</td>
                   <td>
-                    <span className={s.client}>{r.clientName.toUpperCase()}</span>
+                    <ClientCell name={r.clientName} direction={r.direction} />
                   </td>
                   <td>
-                    {r.direction && (
-                      <span className={`${s.type} ${r.direction === 'IMPORT' ? s.imp : s.exp}`}>
-                        {r.direction === 'IMPORT' ? 'IMPORT' : 'EXPORT'}
-                      </span>
-                    )}
+                    <DeclareCell declareNo={r.declareNo} date={r.date} />
                   </td>
-                  <td className={s.mono}>{r.declareNo ?? '-'}</td>
-                  <td>{fmtDateFull(r.date)}</td>
-                  <td>{r.quantityText ?? '-'}</td>
-                  <td>{r.port ?? '-'}</td>
-                  <td>{r.transportMode ? MODE[r.transportMode] : '-'}</td>
-                  <td className={`${s.num} ${s.fee}`}>{fmtMoney(r.total)}</td>
+                  <td>
+                    <ShipmentCell
+                      quantity={r.quantityText}
+                      port={r.port}
+                      mode={r.transportMode ? (MODE[r.transportMode] ?? null) : null}
+                    />
+                  </td>
+                  <td className={`${s.right} ${s.fee}`}>{fmtMoney(r.total)}</td>
                   <td>
                     {/* Approve and Revise are inside the credit note, next to Discard. */}
                     {r.status === 'DRAFT' ? (

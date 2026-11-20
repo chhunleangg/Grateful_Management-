@@ -93,6 +93,15 @@ export const icons = {
       <path d="M14.5 16.5V15a2.5 2.5 0 0 1 5 0v1.5" />
     </svg>
   ),
+  /** A truck: Drivers (the broker's drivers and trucks). */
+  truck: (p: IconProps) => (
+    <svg {...base} {...p}>
+      <path d="M2 6h11v10H2z" />
+      <path d="M13 9h4l4 4v3h-8z" />
+      <circle cx="6.5" cy="17.5" r="2" />
+      <circle cx="17" cy="17.5" r="2" />
+    </svg>
+  ),
   /** Certificate with a seal ribbon: CO (certificates of origin). */
   co: (p: IconProps) => (
     <svg {...base} {...p}>

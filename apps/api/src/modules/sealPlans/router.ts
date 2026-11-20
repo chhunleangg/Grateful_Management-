@@ -5,6 +5,7 @@ import {
   sealPlanInputSchema,
   sealPlanListQuerySchema,
   sealPlanStandaloneSchema,
+  sealVerifySchema,
 } from '@gs/shared';
 import { requireAuth, requirePermission } from '../../middleware/auth';
 import { parse } from '../../lib/validate';
@@ -67,6 +68,13 @@ sealPlansRouter.get('/shipments', requirePermission('sealplans:read'), async (re
 sealPlansRouter.get('/shipments/:id', requirePermission('sealplans:read'), async (req, res) => {
   const { id } = parse(shipmentParam, req.params);
   res.json(await svc.sealPlanShipment(id, req));
+});
+
+/** The customs broker verifies (or un-verifies) a container's seals. */
+sealPlansRouter.post('/verify', requirePermission('sealplans:verify'), async (req, res) => {
+  const body = parse(sealVerifySchema, req.body);
+  await svc.verifySeals(body, req);
+  res.status(204).end();
 });
 
 /** A plan started blank (no shipment). */

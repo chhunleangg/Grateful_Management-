@@ -33,6 +33,7 @@ import { assistantRouter } from './modules/assistant/router';
 import { searchRouter } from './modules/search/router';
 import { chatRouter } from './modules/chat/router';
 import { reportsRouter } from './modules/reports/router';
+import { fleetRouter } from './modules/fleet/router';
 import { buildOpenApiDocument } from './openapi/spec';
 
 export function createApp(): Express {
@@ -99,6 +100,7 @@ export function createApp(): Express {
   v1.use('/shipments', shipmentsRouter);
   v1.use('/cut-stock', cutStockRouter);
   v1.use('/seal-plans', sealPlansRouter);
+  v1.use('/fleet', fleetRouter);
   v1.use('/co', coRouter);
   v1.use('/analytics', analyticsRouter);
   v1.use('/overview', overviewRouter);

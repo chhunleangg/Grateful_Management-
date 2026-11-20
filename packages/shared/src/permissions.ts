@@ -12,6 +12,11 @@ export const PERMISSIONS = [
   /** Seal Plans (container seals, trucking and depot); saving also updates the containers. */
   'sealplans:read',
   'sealplans:write',
+  /** Verifying a container's seals in Seal Plans: the customs broker's check. */
+  'sealplans:verify',
+  /** Drivers & trucks: the broker's list, documents, assignments, trip costs and payments. */
+  'drivers:read',
+  'drivers:write',
   'clients:read',
   'clients:write',
   'cutstock:read',
@@ -53,32 +58,44 @@ export const ROLE_CODES = [
   'VIEWER',
   'CUSTOMS_BROKER',
   'SALES_MANAGER',
+  'CEO',
+  'CUSTOMER_SERVICE_MANAGER',
+  'OPERATION_MANAGER',
 ] as const;
 export type RoleCode = (typeof ROLE_CODES)[number];
 
-const READ_ALL: Permission[] = PERMISSIONS.filter((p) => p.endsWith(':read'));
+/** The customs broker's own tools: nobody else has them by default (Admin has everything). */
+const BROKER_ONLY: Permission[] = ['sealplans:verify', 'drivers:read', 'drivers:write'];
+const READ_ALL: Permission[] = PERMISSIONS.filter(
+  (p) => p.endsWith(':read') && !BROKER_ONLY.includes(p),
+);
+const notBroker = (p: Permission) => !BROKER_ONLY.includes(p);
+
+/** Operations: shipping plans, seal plans, CO, cut stock, record summaries; no money. */
+const OPERATIONS: Permission[] = [
+  ...READ_ALL.filter(
+    (p) =>
+      p !== 'audit:read' &&
+      p !== 'accounting:read' &&
+      p !== 'creditnotes:read' &&
+      p !== 'reports:read',
+  ),
+  'shipments:write',
+  'sealplans:write',
+  'clients:write',
+  'cutstock:write',
+  'recordsummaries:write',
+  'documents:write',
+  'followups:write',
+];
 
 export const ROLE_DEFAULT_PERMISSIONS: Record<RoleCode, Permission[]> = {
   ADMIN: [...PERMISSIONS],
   MANAGER: PERMISSIONS.filter(
-    (p) => p !== 'settings:manage' && p !== 'staff:manage' && p !== 'quotations:cost',
+    (p) =>
+      notBroker(p) && p !== 'settings:manage' && p !== 'staff:manage' && p !== 'quotations:cost',
   ),
-  OPERATOR: [
-    ...READ_ALL.filter(
-      (p) =>
-        p !== 'audit:read' &&
-        p !== 'accounting:read' &&
-        p !== 'creditnotes:read' &&
-        p !== 'reports:read',
-    ),
-    'shipments:write',
-    'sealplans:write',
-    'clients:write',
-    'cutstock:write',
-    'recordsummaries:write',
-    'documents:write',
-    'followups:write',
-  ],
+  OPERATOR: OPERATIONS,
   ACCOUNTANT: [
     ...READ_ALL.filter((p) => p !== 'audit:read'),
     'accounting:write',
@@ -90,8 +107,19 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<RoleCode, Permission[]> = {
     'followups:write',
   ],
   VIEWER: READ_ALL.filter((p) => p !== 'audit:read' && p !== 'staff:read' && p !== 'reports:read'),
-  /** The customs broker (Chea): writes Credit Note vouchers and can look up shipments. */
-  CUSTOMS_BROKER: ['shipments:read', 'creditnotes:read', 'creditnotes:write'],
+  /**
+   * The customs broker (Chea): writes Credit Note vouchers, can look up shipments, checks the
+   * containers' seals in Seal Plans and manages the drivers and trucks (Drivers).
+   */
+  CUSTOMS_BROKER: [
+    'shipments:read',
+    'sealplans:read',
+    'sealplans:verify',
+    'drivers:read',
+    'drivers:write',
+    'creditnotes:read',
+    'creditnotes:write',
+  ],
   /** Prices quotations to clients and sets their costs (the only role that sees costs). */
   SALES_MANAGER: [
     ...READ_ALL.filter(
@@ -108,6 +136,18 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<RoleCode, Permission[]> = {
     'documents:write',
     'followups:write',
   ],
+  /** Oversees everything; system settings stay with Admin. */
+  CEO: PERMISSIONS.filter((p) => notBroker(p) && p !== 'settings:manage'),
+  /** Manages all services, like Manager. */
+  CUSTOMER_SERVICE_MANAGER: PERMISSIONS.filter(
+    (p) =>
+      notBroker(p) && p !== 'settings:manage' && p !== 'staff:manage' && p !== 'quotations:cost',
+  ),
+  /**
+   * Manages Brokerage Operations: everything Operations does, plus deleting shipments and
+   * overriding cut stock. Not Credit Note or Accounting.
+   */
+  OPERATION_MANAGER: [...OPERATIONS, 'shipments:delete', 'cutstock:override'],
 };
 
 export const ROLE_LABEL: Record<RoleCode, string> = {
@@ -118,6 +158,9 @@ export const ROLE_LABEL: Record<RoleCode, string> = {
   VIEWER: 'Viewer',
   CUSTOMS_BROKER: 'Customs Broker',
   SALES_MANAGER: 'Sales Manager',
+  CEO: 'CEO',
+  CUSTOMER_SERVICE_MANAGER: 'Customer Service Manager',
+  OPERATION_MANAGER: 'Operation Manager',
 };
 
 /** A user's permissions: their role's, plus per-user extras, minus per-user removals. */

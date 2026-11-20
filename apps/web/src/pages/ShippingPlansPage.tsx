@@ -28,9 +28,12 @@ import s from './ShippingPlansPage.module.css';
 const PREFS = 'gs:plans-view';
 const currentMonth = () =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Phnom_Penh' }).format(new Date()).slice(0, 7);
-const columnsFor = (expand: boolean, direction: 'IMPORT' | 'EXPORT') =>
-  [...BASE_COLUMNS, ...(expand ? EXPANDED_COLUMNS : [])].filter((c) =>
-    direction === 'EXPORT' ? !c.importOnly : !c.exportOnly,
+const columnsFor = (expand: boolean, direction: 'IMPORT' | 'EXPORT', oneClient: boolean) =>
+  [...BASE_COLUMNS, ...(expand ? EXPANDED_COLUMNS : [])].filter(
+    (c) =>
+      (direction === 'EXPORT' ? !c.importOnly : !c.exportOnly) &&
+      // Filtered to one client: its column would repeat the same code on every row.
+      !(oneClient && c.key === 'client'),
   );
 
 const monthLabel = (month: string) =>
@@ -115,8 +118,8 @@ export function ShippingPlansPage({ direction }: { direction: 'IMPORT' | 'EXPORT
   const { page: _page, pageSize: _size, sort: _sort, ...valuesQuery } = query;
   const colValues = useShipmentColumnValues(header.openCol, valuesQuery);
   const cols = useMemo(
-    () => columnsFor(prefs.expandAll, filters.direction),
-    [prefs.expandAll, filters.direction],
+    () => columnsFor(prefs.expandAll, filters.direction, filters.clientId.length === 1),
+    [prefs.expandAll, filters.direction, filters.clientId.length],
   );
   // Export rows end on ETD / ATD (leaving Cambodia) instead of Arrive FTY.
   const isExport = filters.direction === 'EXPORT';
@@ -298,7 +301,9 @@ export function ShippingPlansPage({ direction }: { direction: 'IMPORT' | 'EXPORT
             <PlansFilter
               value={filterValue}
               onApply={applyView}
-              columnsFor={(expand) => columnsFor(expand, filters.direction)}
+              columnsFor={(expand) =>
+                columnsFor(expand, filters.direction, filters.clientId.length === 1)
+              }
             />
             {hasActiveFilters && (
               <button type="button" className={ui.ghostBtn} onClick={clearFilters}>
@@ -364,9 +369,17 @@ export function ShippingPlansPage({ direction }: { direction: 'IMPORT' | 'EXPORT
                     <th>{head({ key: 'atd', label: 'ATD', kind: 'date', format: fmtDate })}</th>
                   </>
                 ) : (
-                  <th>
-                    {head({ key: 'arriveFty', label: 'Arrive FTY', kind: 'date', format: fmtDate })}
-                  </th>
+                  // Arrive FTY: "Expand All" only.
+                  prefs.expandAll && (
+                    <th>
+                      {head({
+                        key: 'arriveFty',
+                        label: 'Arrive FTY',
+                        kind: 'date',
+                        format: fmtDate,
+                      })}
+                    </th>
+                  )
                 )}
                 <th>
                   {head({
@@ -385,7 +398,7 @@ export function ShippingPlansPage({ direction }: { direction: 'IMPORT' | 'EXPORT
             </thead>
             <tbody>
               <TableState
-                cols={cols.length + (isExport ? 4 : 3)}
+                cols={cols.length + (isExport ? 4 : prefs.expandAll ? 3 : 2)}
                 loading={list.isLoading}
                 error={list.error}
                 empty={list.data?.data.length === 0}
@@ -430,7 +443,7 @@ export function ShippingPlansPage({ direction }: { direction: 'IMPORT' | 'EXPORT
                       <td>{fmtDate(r.atd)}</td>
                     </>
                   ) : (
-                    <td>{fmtDate(r.arriveFty)}</td>
+                    prefs.expandAll && <td>{fmtDate(r.arriveFty)}</td>
                   )}
                   <td>
                     <ShipmentStatusPill status={r.status} />

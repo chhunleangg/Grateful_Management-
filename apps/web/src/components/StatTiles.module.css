@@ -37,6 +37,15 @@
   text-overflow: ellipsis;
 }
 
+.hint {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* A tone colours the figure only; the tile stays white like the others. */
 .tile[data-tone='success'] .value {
   color: var(--status-completed-fg);

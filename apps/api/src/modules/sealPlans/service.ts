@@ -5,6 +5,7 @@ import type {
   SealPlanShipmentOption,
   SealPlanStandaloneValues,
   SealPlanValues,
+  SealVerifyValues,
 } from '@gs/shared';
 import type { Request } from 'express';
 import { db, type Tx } from '../../db/client';
@@ -26,7 +27,12 @@ const PORT_NAME = sql.raw(
   `CASE WHEN p.name ~* '\\sdry\\s+port$' THEN p.name ELSE regexp_replace(p.name, '\\s+port$', '', 'i') END`,
 );
 
-const ROWS = sql`(
+/** When the seals were verified, as an ISO timestamp (UTC). */
+const VERIFIED = sql.raw(
+  `to_char(sp.seal_verified_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`,
+);
+
+export const SEAL_PLAN_ROWS = sql`(
   SELECT sp.id, s.id AS "shipmentId", s.reference AS "shipmentReference", c.container_no AS "containerNo",
          to_char(coalesce(sp.loading_date, s.etd, s.created_at::date), 'YYYY-MM') AS month,
          cl.id AS "clientId", cl.code AS "clientCode", cl.name AS "clientName", inv.inv_no AS "invNo",
@@ -36,13 +42,15 @@ const ROWS = sql`(
          c.customs_seal AS "customsSeal", sp.carrier, sp.destination,
          sp.tare_weight_kg AS "tareWeightKg", sp.truck_by AS "truckBy", sp.driver_phone AS "driverPhone",
          sp.truck_no AS "truckNo", sp.deliver_to AS "deliverTo",
-         to_char(sp.loading_date, 'YYYY-MM-DD') AS "loadingDate", sp.depot, sp.other, c.sort_order AS ord
+         to_char(sp.loading_date, 'YYYY-MM-DD') AS "loadingDate", sp.depot, sp.other,
+         ${VERIFIED} AS "sealVerifiedAt", vu.full_name AS "sealVerifiedBy", c.sort_order AS ord
   FROM containers c
   JOIN shipments s ON s.id = c.shipment_id AND s.deleted_at IS NULL AND s.direction = 'EXPORT'
   JOIN clients cl ON cl.id = s.client_id
   LEFT JOIN ports p ON p.id = s.clearance_port_id
   LEFT JOIN countries co ON co.iso2 = s.destination_country_iso2
   LEFT JOIN container_seal_plans sp ON sp.shipment_id = c.shipment_id AND sp.container_no = c.container_no
+  LEFT JOIN users vu ON vu.id = sp.seal_verified_by_id
   LEFT JOIN LATERAL (
     SELECT a.inv_no FROM customs_declarations d JOIN accounting_records a ON a.declaration_id = d.id
     WHERE d.shipment_id = s.id AND a.inv_no IS NOT NULL ORDER BY d.declare_date, d.declare_no LIMIT 1
@@ -53,9 +61,10 @@ const ROWS = sql`(
          cl.id, cl.code, cl.name, NULL, sp.booking_no, p.id, p.code, ${PORT_NAME}, NULL, sp.vessel_name,
          to_char(sp.etd, 'YYYY-MM-DD'), sp.size, sp.liner_seal, sp.customs_seal, sp.carrier,
          sp.destination, sp.tare_weight_kg, sp.truck_by, sp.driver_phone, sp.truck_no, sp.deliver_to,
-         to_char(sp.loading_date, 'YYYY-MM-DD'), sp.depot, sp.other, 0
+         to_char(sp.loading_date, 'YYYY-MM-DD'), sp.depot, sp.other, ${VERIFIED}, vu.full_name, 0
   FROM container_seal_plans sp
   JOIN clients cl ON cl.id = sp.client_id
+  LEFT JOIN users vu ON vu.id = sp.seal_verified_by_id
   LEFT JOIN ports p ON p.id = sp.port_id
   WHERE sp.shipment_id IS NULL
 )`;
@@ -64,12 +73,12 @@ const COLUMNS = sql`r.id, r."shipmentId", r."shipmentReference", r."containerNo"
   r."clientCode", r."clientName", r."invNo", r."bookingNo", r."portId", r."portCode", r."portName",
   r."destinationCountry", r."vesselName", r.etd, r.size, r."linerSeal", r."customsSeal", r.carrier,
   r.destination, r."tareWeightKg", r."truckBy", r."driverPhone", r."truckNo", r."deliverTo",
-  r."loadingDate", r.depot, r.other`;
+  r."loadingDate", r.depot, r.other, r."sealVerifiedAt", r."sealVerifiedBy"`;
 
 function selectRows(conds: SQL[]) {
   return queryRows<SealPlanRow>(
     db,
-    sql`SELECT ${COLUMNS} FROM ${ROWS} r ${whereAll(conds)}
+    sql`SELECT ${COLUMNS} FROM ${SEAL_PLAN_ROWS} r ${whereAll(conds)}
     ORDER BY r.month, coalesce(r."loadingDate", r.etd), r."shipmentReference" NULLS LAST, r.ord, r."containerNo"
     LIMIT 2000`,
   );
@@ -232,7 +241,17 @@ export async function saveSealPlan(
         .insert(containers)
         .values({ shipmentId, containerNo, size, linerSeal, customsSeal, sortOrder: n });
     }
-    const values = { ...plan, updatedById: req.auth?.userId ?? null };
+    // A new or renamed container or a changed seal needs the broker to verify it again.
+    const sealsChanged =
+      renamed ||
+      !ctr ||
+      (ctr.linerSeal ?? null) !== (linerSeal ?? null) ||
+      (ctr.customsSeal ?? null) !== (customsSeal ?? null);
+    const values = {
+      ...plan,
+      ...(sealsChanged ? UNVERIFIED : {}),
+      updatedById: req.auth?.userId ?? null,
+    };
     await tx
       .insert(containerSealPlans)
       .values({ shipmentId, containerNo: key, ...values })
@@ -256,6 +275,69 @@ export async function saveSealPlan(
           renamedFrom: renamed ? containerNo : undefined,
           addedContainer: !ctr,
         },
+      },
+      req,
+    );
+  });
+}
+
+const UNVERIFIED = { sealVerifiedAt: null, sealVerifiedById: null };
+
+/**
+ * The broker's check of a container's seals. Verifying needs the container no. and both seals;
+ * a shipment container nobody has planned yet gets its plan row here.
+ */
+export async function verifySeals(input: SealVerifyValues, req: Request): Promise<void> {
+  await db.transaction(async (tx) => {
+    let planId: string | null = null;
+    let seals: { linerSeal: string | null; customsSeal: string | null };
+    if (input.id) {
+      const plan = await standalonePlan(tx, input.id, req);
+      planId = plan.id;
+      seals = plan;
+    } else {
+      const shipmentId = input.shipmentId!;
+      const containerNo = input.containerNo!;
+      const [ship] = await tx
+        .select({ clientId: shipments.clientId, direction: shipments.direction })
+        .from(shipments)
+        .where(and(eq(shipments.id, shipmentId), isNull(shipments.deletedAt)));
+      if (!ship || ship.direction !== 'EXPORT') throw notFound('Shipment');
+      assertClientVisible(req, ship.clientId, 'Shipment', 'sealplans');
+      const [ctr] = await tx
+        .select({ linerSeal: containers.linerSeal, customsSeal: containers.customsSeal })
+        .from(containers)
+        .where(and(eq(containers.shipmentId, shipmentId), eq(containers.containerNo, containerNo)));
+      if (!ctr) throw notFound('Container');
+      seals = ctr;
+      const [plan] = await tx
+        .insert(containerSealPlans)
+        .values({ shipmentId, containerNo })
+        .onConflictDoUpdate({
+          target: [containerSealPlans.shipmentId, containerSealPlans.containerNo],
+          // A no-op update so RETURNING gives the existing row's id.
+          set: { containerNo },
+        })
+        .returning({ id: containerSealPlans.id });
+      planId = plan!.id;
+    }
+    if (input.verified && (!seals.linerSeal || !seals.customsSeal))
+      throw businessRule('Enter both the carrier seal and the customs seal before verifying');
+    await tx
+      .update(containerSealPlans)
+      .set(
+        input.verified
+          ? { sealVerifiedAt: new Date(), sealVerifiedById: req.auth?.userId ?? null }
+          : UNVERIFIED,
+      )
+      .where(eq(containerSealPlans.id, planId));
+    await audit(
+      tx,
+      {
+        action: 'UPDATE',
+        entity: 'container_seal_plan',
+        entityId: planId,
+        after: { sealsVerified: input.verified, ...seals },
       },
       req,
     );
@@ -301,9 +383,17 @@ export async function updateStandalonePlan(
   assertClientAllowed(req, input.clientId, 'sealplans');
   await db.transaction(async (tx) => {
     const before = await standalonePlan(tx, id, req);
+    const sealsChanged =
+      before.containerNo !== input.containerNo ||
+      (before.linerSeal ?? null) !== (input.linerSeal ?? null) ||
+      (before.customsSeal ?? null) !== (input.customsSeal ?? null);
     await tx
       .update(containerSealPlans)
-      .set({ ...input, updatedById: req.auth?.userId ?? null })
+      .set({
+        ...input,
+        ...(sealsChanged ? UNVERIFIED : {}),
+        updatedById: req.auth?.userId ?? null,
+      })
       .where(eq(containerSealPlans.id, id));
     await audit(
       tx,

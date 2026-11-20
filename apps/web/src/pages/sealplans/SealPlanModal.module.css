@@ -1,0 +1,8 @@
+/* The open tab's fields: a steady height so the dialog doesn't jump between tabs. */
+.panel {
+  min-height: 190px;
+  padding-top: 16px;
+}
+.panel > [hidden] {
+  display: none;
+}

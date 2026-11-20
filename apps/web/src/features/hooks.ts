@@ -21,6 +21,7 @@ import type {
   SealPlanShipment,
   SealPlanShipmentOption,
   SealPlanStandaloneInput,
+  SealVerifyInput,
   ShipmentDetail,
   ShipmentInput,
   ShipmentListItem,
@@ -304,6 +305,16 @@ export function useSaveStatusRule() {
 }
 
 /* ---------- Seal plans ---------- */
+/** The broker's seal check (Seal Plans → Verify). */
+export function useVerifySeals() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: SealVerifyInput) =>
+      api<undefined>('/seal-plans/verify', { method: 'POST', json: body }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.sealPlans }),
+  });
+}
+
 export function useSealPlans(query: Query & { year: number }) {
   return useQuery({
     queryKey: [...queryKeys.sealPlans, query],

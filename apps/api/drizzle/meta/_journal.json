@@ -526,6 +526,20 @@
       "when": 1795191182418,
       "tag": "0074_quotation_costs_sales_manager",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1795194753300,
+      "tag": "0075_seal_verification",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1795196158821,
+      "tag": "0076_drivers_roles",
+      "breakpoints": true
     }
   ]
 }

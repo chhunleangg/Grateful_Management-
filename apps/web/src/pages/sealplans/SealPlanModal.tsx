@@ -22,6 +22,8 @@ import { NumberInput } from '../../components/NumberInput';
 import { useToast } from '../../components/Toast';
 import { fmtDate } from '../../lib/format';
 import { formResolver } from '../../lib/zodForm';
+import f from '../plans/ShipmentForm.module.css';
+import m from './SealPlanModal.module.css';
 
 /** What the editor opens on: a listed row, a shipment picked in "+ New Seal Plan", or blank. */
 export type SealPlanTarget =
@@ -133,18 +135,52 @@ function SealPlanForm({
     },
   });
 
-  const onSubmit = handleSubmit(async (v) => {
-    if (standalone) await saveStandalone.mutateAsync({ id: row?.id, body: v });
-    else
-      await saveLinked.mutateAsync({
-        shipmentId: shipmentId!,
-        // The saved no. addresses the container; a changed one in the body renames it.
-        containerNo: row?.containerNo ?? String(v.containerNo),
-        body: v,
-      });
-    toast(addingContainer ? 'Container added to the shipment and saved.' : 'Seal plan saved.');
-    onClose();
-  });
+  // The form's sections as tabs, like the Shipping Plan form. Every field stays mounted.
+  type Tab = { key: string; label: string; fields: (keyof SealPlanStandaloneInput)[] };
+  const shipmentTab: Tab = {
+    key: 'shipment',
+    label: 'Shipment',
+    fields: ['clientId', 'bookingNo', 'portId', 'vesselName', 'etd'],
+  };
+  const tabs: Tab[] = [
+    ...(standalone ? [shipmentTab] : []),
+    {
+      key: 'container',
+      label: 'Container & Seals',
+      fields: ['containerNo', 'size', 'linerSeal', 'customsSeal'],
+    },
+    {
+      key: 'carrier',
+      label: 'Carrier & Destination',
+      fields: ['carrier', 'destination', 'tareWeightKg'],
+    },
+    {
+      key: 'trucking',
+      label: 'Trucking & Loading',
+      fields: ['loadingDate', 'truckNo', 'driverPhone', 'truckBy', 'deliverTo', 'depot', 'other'],
+    },
+  ];
+  const [tab, setTab] = useState(0);
+
+  const onSubmit = handleSubmit(
+    async (v) => {
+      if (standalone) await saveStandalone.mutateAsync({ id: row?.id, body: v });
+      else
+        await saveLinked.mutateAsync({
+          shipmentId: shipmentId!,
+          // The saved no. addresses the container; a changed one in the body renames it.
+          containerNo: row?.containerNo ?? String(v.containerNo),
+          body: v,
+        });
+      toast(addingContainer ? 'Container added to the shipment and saved.' : 'Seal plan saved.');
+      onClose();
+    },
+    (errs) => {
+      // Open the first tab with a mistake.
+      const at = tabs.findIndex((t) => t.fields.some((k) => k in errs));
+      if (at >= 0) setTab(at);
+    },
+  );
 
   const remove = async () => {
     if (
@@ -258,10 +294,24 @@ function SealPlanForm({
     >
       <ErrorBanner error={saveLinked.error ?? saveStandalone.error ?? del.error} />
       <form onSubmit={(e) => void onSubmit(e)} noValidate>
-        {standalone && (
-          <>
-            <div className="form-section-title">Shipment</div>
-            <div className="form-fields-grid">
+        <nav className={f.tabs} role="tablist" aria-label="Seal plan sections">
+          {tabs.map((t, i) => (
+            <button
+              type="button"
+              key={t.key}
+              role="tab"
+              className={f.tab}
+              aria-selected={i === tab}
+              data-error={t.fields.some((k) => k in errors)}
+              onClick={() => setTab(i)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </nav>
+        <div className={m.panel}>
+          {standalone && (
+            <div className="form-fields-grid" hidden={tabs[tab]?.key !== 'shipment'}>
               {select(
                 'clientId',
                 'Client',
@@ -279,61 +329,52 @@ function SealPlanForm({
               {field('vesselName', 'Vessel', { span: 2 })}
               {field('etd', 'ETD', { type: 'date' })}
             </div>
-          </>
-        )}
-        <div className="form-section-title" style={standalone ? { marginTop: 18 } : undefined}>
-          Container &amp; seals
-        </div>
-        <div className="form-fields-grid">
-          {shipment && (
-            <div className="form-field-group" style={{ gridColumn: 'span 2' }}>
-              <label htmlFor="sp-pick">Container</label>
-              <select
-                id="sp-pick"
-                className="form-select-box"
-                value={selected}
-                onChange={(e) => onSelect?.(e.target.value)}
-              >
-                {shipment.rows.map((r) => (
-                  <option key={r.containerNo} value={r.containerNo}>
-                    {r.containerNo}
-                    {r.id ? ' (has a seal plan)' : ''}
-                  </option>
-                ))}
-                <option value={NEW}>+ Add a container to this shipment</option>
-              </select>
-            </div>
           )}
-          {/* From the picker, the Container dropdown above already names an existing one. */}
-          {(!shipment || addingContainer) &&
-            field('containerNo', 'Container no.', { placeholder: 'e.g. MRKU8974303' })}
-          {select('size', 'Size', sizes, '-')}
-          {field('linerSeal', 'Carrier seal')}
-          {field('customsSeal', 'Customs seal')}
-        </div>
-        <div className="form-section-title" style={{ marginTop: 18 }}>
-          Carrier &amp; destination
-        </div>
-        <div className="form-fields-grid">
-          {field('carrier', 'Carrier', { placeholder: 'e.g. MAERSK' })}
-          {field('destination', 'Destination', {
-            span: 2,
-            placeholder:
-              row?.destinationCountry ?? shipment?.destinationCountry ?? 'e.g. LOS ANGELES, CA',
-          })}
-          {field('tareWeightKg', 'Tare weight (kg)', { decimals: 3 })}
-        </div>
-        <div className="form-section-title" style={{ marginTop: 18 }}>
-          Trucking &amp; loading
-        </div>
-        <div className="form-fields-grid">
-          {field('truckBy', 'Truck by')}
-          {field('driverPhone', 'Driver phone')}
-          {field('truckNo', 'Truck no.')}
-          {field('loadingDate', 'Date', { type: 'date' })}
-          {field('deliverTo', 'Deliver to', { span: 2 })}
-          {field('depot', 'Depot', { span: 2 })}
-          {field('other', 'Other', { span: 4 })}
+          <div className="form-fields-grid" hidden={tabs[tab]?.key !== 'container'}>
+            {shipment && (
+              <div className="form-field-group" style={{ gridColumn: 'span 2' }}>
+                <label htmlFor="sp-pick">Container</label>
+                <select
+                  id="sp-pick"
+                  className="form-select-box"
+                  value={selected}
+                  onChange={(e) => onSelect?.(e.target.value)}
+                >
+                  {shipment.rows.map((r) => (
+                    <option key={r.containerNo} value={r.containerNo}>
+                      {r.containerNo}
+                      {r.id ? ' (has a seal plan)' : ''}
+                    </option>
+                  ))}
+                  <option value={NEW}>+ Add a container to this shipment</option>
+                </select>
+              </div>
+            )}
+            {/* From the picker, the Container dropdown above already names an existing one. */}
+            {(!shipment || addingContainer) &&
+              field('containerNo', 'Container no.', { placeholder: 'e.g. MRKU8974303' })}
+            {select('size', 'Size', sizes, '-')}
+            {field('linerSeal', 'Carrier seal')}
+            {field('customsSeal', 'Customs seal')}
+          </div>
+          <div className="form-fields-grid" hidden={tabs[tab]?.key !== 'carrier'}>
+            {field('carrier', 'Carrier', { placeholder: 'e.g. MAERSK' })}
+            {field('destination', 'Destination', {
+              span: 2,
+              placeholder:
+                row?.destinationCountry ?? shipment?.destinationCountry ?? 'e.g. LOS ANGELES, CA',
+            })}
+            {field('tareWeightKg', 'Tare weight (kg)', { decimals: 3 })}
+          </div>
+          <div className="form-fields-grid" hidden={tabs[tab]?.key !== 'trucking'}>
+            {field('loadingDate', 'Loading date', { type: 'date' })}
+            {field('truckNo', 'Truck no.')}
+            {field('driverPhone', 'Driver phone')}
+            {field('truckBy', 'Truck by')}
+            {field('deliverTo', 'Deliver to', { span: 2 })}
+            {field('depot', 'Depot', { span: 2 })}
+            {field('other', 'Other', { span: 4 })}
+          </div>
         </div>
         {editable && (
           <div className={ui.actions}>
@@ -345,6 +386,15 @@ function SealPlanForm({
             <button type="button" className="btn-cancel-shipment" onClick={onClose}>
               Cancel
             </button>
+            {tab < tabs.length - 1 && (
+              <button
+                type="button"
+                className="btn-cancel-shipment"
+                onClick={() => setTab((t) => t + 1)}
+              >
+                Next: {tabs[tab + 1]?.label}
+              </button>
+            )}
             <button type="submit" className="btn-create-submit" disabled={pending}>
               {pending ? 'Saving…' : 'Save'}
             </button>

@@ -79,10 +79,73 @@
 }
 /* Long marks stay on one line (full text on hover). */
 .mark {
+  display: inline-block;
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
+  vertical-align: bottom;
 }
+
+/* ---- Grouped table ---- */
+.table td {
+  padding: 9px 12px;
+  font-variant-numeric: tabular-nums;
+}
+/* The group band over the column headers: a coloured top rule and label per group. Fixed
+   height, so the column header row can stick just under it. */
+.groupRow th {
+  height: 26px;
+  padding: 0 12px !important;
+  box-sizing: border-box;
+  font-size: 10px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.7px;
+  color: var(--group-color) !important;
+  border-bottom: 0 !important;
+  box-shadow: inset 0 2px 0 0 var(--group-color) !important;
+}
+.tableScroll thead tr:nth-child(2) th {
+  top: 26px;
+}
+/* A faint line where each group starts. */
+.groupStart {
+  border-left: 1px solid var(--border-subtle);
+}
+.num {
+  text-align: right !important;
+}
+/* Declare no. stays in view while the wide table scrolls sideways. */
+.stick {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--bg-surface);
+  box-shadow: inset -1px 0 0 0 var(--border-subtle);
+}
+.table thead th.stick {
+  z-index: 6;
+  background: var(--bg-surface-elevated);
+}
+.table tbody tr:hover td.stick {
+  background: var(--bg-subtle);
+}
+.zero {
+  color: var(--text-tertiary);
+  opacity: 0.6;
+}
+.neg {
+  color: var(--status-exception-fg);
+  font-weight: 600;
+}
+.strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.totalRow td {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
 /* Keep the Total row in view while the rows scroll under it. */
 .tableScroll tbody tr:last-child td {
   position: sticky;
@@ -90,6 +153,9 @@
   z-index: 4;
   background: var(--bg-surface-elevated);
   box-shadow: 0 -1px 0 0 var(--border-subtle);
+}
+.tableScroll tbody tr:last-child td.stick {
+  z-index: 5;
 }
 
 @media (max-width: 640px) {

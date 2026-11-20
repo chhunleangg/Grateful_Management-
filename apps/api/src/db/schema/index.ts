@@ -8,3 +8,4 @@ export * from './documents';
 export * from './audit';
 export * from './chat';
 export * from './reports';
+export * from './fleet';

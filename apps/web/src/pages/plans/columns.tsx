@@ -74,22 +74,8 @@ const declareNos = (r: ShipmentListItem) =>
 /** Keep identity and tracking fields visible without expanding the shipment row. */
 export const BASE_COLUMNS: PlanColumn[] = [
   { key: 'reference', label: 'Reference', render: (r) => r.reference, bold: true },
+  // Hidden while the list is filtered to one client (every row would say the same).
   { key: 'client', label: 'Client', render: (r) => r.clientCode },
-  {
-    key: 'invoice',
-    label: 'Invoice No.',
-    render: (r) => <InvoiceNos nos={r.invoiceNos} />,
-    bold: true,
-    importOnly: true,
-  },
-  // An export can carry many invoices: the first one only, the rest on hover.
-  {
-    key: 'invoice',
-    label: 'Invoice No.',
-    render: (r) => <InvoiceNos nos={r.invoiceNos} max={1} />,
-    bold: true,
-    exportOnly: true,
-  },
   { key: 'hbl', label: 'HBL No', render: (r) => dash(r.hblNo) },
   {
     key: 'ctnr',
@@ -98,15 +84,9 @@ export const BASE_COLUMNS: PlanColumn[] = [
       <ListMore items={r.containers.map((c) => c.containerNo)} max={1} title={ctnrList(r)} />
     ),
   },
-  { key: 'eta', ...asDate, label: 'ETA Port', render: (r) => fmtDate(r.eta), importOnly: true },
   { key: 'declareNo', label: 'Declare No.', render: declareNos, exportOnly: true },
-  // Customs clearance (declaration) date: the order the plan is listed in by default.
-  {
-    key: 'clearanceDate',
-    ...asDate,
-    label: 'Declare Date',
-    render: (r) => fmtDate(r.declarations[0]?.declareDate),
-  },
+  // Invoice no., ETA, declare (clearance) date and Arrive FTY are in "Expand All" only. The
+  // list is still ordered by declare date by default.
   // Forwarder and port by their codes (MAERSK, PNH04…); the full name on hover.
   {
     key: 'fwd',
@@ -134,6 +114,22 @@ export const BASE_COLUMNS: PlanColumn[] = [
 
 /** Additional shipment details shown by "Expand All". */
 export const EXPANDED_COLUMNS: PlanColumn[] = [
+  {
+    key: 'invoice',
+    label: 'Invoice No.',
+    render: (r) => <InvoiceNos nos={r.invoiceNos} />,
+    bold: true,
+    importOnly: true,
+  },
+  // An export can carry many invoices: the first one only, the rest on hover.
+  {
+    key: 'invoice',
+    label: 'Invoice No.',
+    render: (r) => <InvoiceNos nos={r.invoiceNos} max={1} />,
+    bold: true,
+    exportOnly: true,
+  },
+  { key: 'eta', ...asDate, label: 'ETA Port', render: (r) => fmtDate(r.eta), importOnly: true },
   { key: 'qty', ...asNum(), label: 'Quantity', render: qty },
   {
     key: 'ctnrSize',

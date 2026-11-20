@@ -32,6 +32,7 @@ import {
 import type { CoBreakdownInput, CoStatus } from '@gs/shared';
 import { users } from './auth';
 import { clients, consignees, forwarders, ports, countries } from './reference';
+import { drivers, vehicles } from './fleet';
 
 /** The Shipping Plan record. */
 export const shipments = pgTable(
@@ -197,10 +198,24 @@ export const containerSealPlans = pgTable(
     loadingDate: date('loading_date'),
     depot: text('depot'),
     other: text('other'),
+    /**
+     * The customs broker's check that the container's seals are right (Seal Plans → Verify).
+     * Cleared when the container no. or a seal changes afterwards.
+     */
+    sealVerifiedAt: timestamp('seal_verified_at', { withTimezone: true }),
+    sealVerifiedById: uuid('seal_verified_by_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    /** Assigned by the broker in Drivers: who drives the container, with which truck. */
+    driverId: uuid('driver_id').references(() => drivers.id, { onDelete: 'set null' }),
+    vehicleId: uuid('vehicle_id').references(() => vehicles.id, { onDelete: 'set null' }),
+    /** What the trip costs (owed to the driver until paid). */
+    tripCost: money('trip_cost'),
     updatedById: uuid('updated_by_id').references(() => users.id, { onDelete: 'set null' }),
     ...timestamps,
   },
   (t) => [
+    index('container_seal_plans_driver_idx').on(t.driverId),
     uniqueIndex('container_seal_plans_shipment_no_unique').on(t.shipmentId, t.containerNo),
     index('container_seal_plans_client_idx').on(t.clientId),
     check(

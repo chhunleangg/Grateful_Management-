@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useState, type CSSProperties } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   BILLING_DOC_TYPES,
@@ -19,7 +19,10 @@ import { NotFoundPage } from '../NotFoundPage';
 import { NewCreditNoteModal } from '../creditnoted/NewCreditNoteModal';
 import { BILLING_SECTION_PATHS, BillingSections } from './billingParts';
 import { DOC_CONFIG } from './docConfig';
+import { ColumnPicker, type PickerGroup } from '../../components/ColumnPicker';
+import { useColumnPrefs } from '../../components/useColumnPrefs';
 import b from './Billing.module.css';
+import d from './DocsListPage.module.css';
 
 export const DOC_STATUS_PILL: Record<
   BillingDocStatus,
@@ -31,6 +34,45 @@ export const DOC_STATUS_PILL: Record<
 };
 
 const MODE: Record<string, string> = { SEA: 'SEA', AIR: 'AIR', ROAD: 'TRUCK', RAIL: 'RAIL' };
+
+/** The list's columns in groups: the document, its shipment (with ship columns), the amount. */
+const docGroups = (shipCols: boolean): PickerGroup[] => [
+  {
+    key: 'document',
+    label: 'Document',
+    color: 'var(--accent-cyan)',
+    columns: [
+      { key: 'number', label: 'No.' },
+      { key: 'date', label: 'Date' },
+      { key: 'client', label: 'Client' },
+      { key: 'billTo', label: 'Bill to' },
+    ],
+  },
+  {
+    key: 'shipment',
+    label: 'Shipment',
+    color: 'var(--accent-blue)',
+    columns: [
+      { key: 'declareNo', label: 'Declare No.' },
+      ...(shipCols
+        ? [
+            { key: 'declareDate', label: 'Declare Date' },
+            { key: 'quantity', label: 'Quantity' },
+            { key: 'freight', label: 'Freight' },
+          ]
+        : []),
+    ],
+  },
+  {
+    key: 'amount',
+    label: 'Amount',
+    color: 'var(--accent-emerald)',
+    columns: [
+      { key: 'total', label: 'Total' },
+      { key: 'status', label: 'Status' },
+    ],
+  },
+];
 
 /** The header filters kept in the URL (?f=…), so a filtered list survives a reload or a link. */
 const readFilters = (raw: string | null): BillingListFilters => {
@@ -93,12 +135,32 @@ function DocsList({ type, base }: { type: BillingDocType; base: string }) {
   const close = useCallback(() => setOpenCol(null), []);
   const colValues = useDocColumnValues(type, openCol ?? '', listFilters, !!openCol);
   const anyHeader = Object.keys(filters).length > 0 || !!sort;
+  // Columns, in groups; the picker hides any but No., Total and Status (remembered per type).
+  const prefs = useColumnPrefs(`docs.${type}.columns`, [], ['number', 'total', 'status']);
+  const groups = docGroups(shipCols);
+  const show = (col: string) =>
+    groups.some((g) => g.columns.some((c) => c.key === col)) && prefs.isVisible(col);
+  const groupSpans = groups
+    .map((g) => ({ ...g, span: g.columns.filter((c) => prefs.isVisible(c.key)).length }))
+    .filter((g) => g.span > 0);
+  const colCount = groupSpans.reduce((a, g) => a + g.span, 0);
+  // The first shown column of every group but the first gets a divider on its left.
+  const starts = new Set(
+    groups
+      .slice(1)
+      .map((g) => g.columns.find((c) => prefs.isVisible(c.key))?.key)
+      .filter(Boolean),
+  );
+  const cls = (col: string, extra?: string) =>
+    [extra, starts.has(col) && d.groupStart, col === 'number' && d.stick]
+      .filter(Boolean)
+      .join(' ') || undefined;
   const head = (
     col: BillingListColumn,
     label: string,
     o: { kind?: 'number' | 'date'; align?: 'right'; format?: (v: string) => string } = {},
   ) => (
-    <th style={o.align ? { textAlign: 'right' } : undefined}>
+    <th className={cls(col)} style={o.align ? { textAlign: 'right' } : undefined}>
       <HeaderFilter
         label={label}
         kind={o.kind}
@@ -180,6 +242,7 @@ function DocsList({ type, base }: { type: BillingDocType; base: string }) {
                 Clear filters
               </button>
             )}
+            <ColumnPicker groups={groups} prefs={prefs} />
             {canWrite &&
               (isCn ? (
                 <button type="button" className="new-shipment-btn" onClick={() => setPicking(true)}>
@@ -192,18 +255,32 @@ function DocsList({ type, base }: { type: BillingDocType; base: string }) {
               ))}
           </div>
         </div>
-        <div className="plans-table-scroll">
-          <table className="data-table-clean">
+        <div className={`plans-table-scroll ${d.scroll}`}>
+          <table className={`data-table-clean ${d.table}`}>
             <thead>
+              <tr className={d.groupRow}>
+                {groupSpans.map((g, i) => (
+                  <th
+                    key={g.key}
+                    colSpan={g.span}
+                    className={i > 0 ? d.groupStart : undefined}
+                    style={{ '--group-color': g.color } as CSSProperties}
+                  >
+                    {g.label}
+                  </th>
+                ))}
+              </tr>
               <tr>
-                {head('number', cfg.numberField ? 'No.' : 'Declare No.')}
-                {head('date', 'Date', { kind: 'date', format: fmtDate })}
-                {head('client', 'Client')}
-                {head('billTo', type === 'record-summaries' ? 'Declare No.' : 'Bill to')}
-                {head('declareNo', 'Declare No.')}
-                {shipCols && head('declareDate', 'Declare Date', { kind: 'date', format: fmtDate })}
-                {shipCols && head('quantity', 'Quantity')}
-                {shipCols && head('freight', 'Freight', { format: (v) => MODE[v] ?? v })}
+                {show('number') && head('number', cfg.numberField ? 'No.' : 'Declare No.')}
+                {show('date') && head('date', 'Date', { kind: 'date', format: fmtDate })}
+                {show('client') && head('client', 'Client')}
+                {show('billTo') &&
+                  head('billTo', type === 'record-summaries' ? 'Declare No.' : 'Bill to')}
+                {show('declareNo') && head('declareNo', 'Declare No.')}
+                {show('declareDate') &&
+                  head('declareDate', 'Declare Date', { kind: 'date', format: fmtDate })}
+                {show('quantity') && head('quantity', 'Quantity')}
+                {show('freight') && head('freight', 'Freight', { format: (v) => MODE[v] ?? v })}
                 {head('total', 'Total', { kind: 'number', align: 'right', format: fmtMoney })}
                 {head('status', 'Status', {
                   format: (v) => DOC_STATUS_PILL[v as BillingDocStatus]?.label ?? v,
@@ -212,34 +289,50 @@ function DocsList({ type, base }: { type: BillingDocType; base: string }) {
             </thead>
             <tbody>
               <TableState
-                cols={shipCols ? 10 : 7}
+                cols={colCount}
                 loading={list.isLoading}
                 error={list.error}
                 empty={list.data?.data.length === 0}
                 emptyText={`No ${cfg.title.toLowerCase()}s yet.`}
               />
-              {list.data?.data.map((d) => (
+              {list.data?.data.map((r) => (
                 <tr
-                  key={d.id}
+                  key={r.id}
                   className="plans-row-clickable"
                   tabIndex={0}
-                  onClick={() => navigate(`${base}/${d.id}`)}
-                  onKeyDown={(e) => e.key === 'Enter' && navigate(`${base}/${d.id}`)}
+                  onClick={() => navigate(`${base}/${r.id}`)}
+                  onKeyDown={(e) => e.key === 'Enter' && navigate(`${base}/${r.id}`)}
                 >
-                  <td className="val-bold">{d.number ?? d.declareNo ?? '-'}</td>
-                  <td>{fmtDate(d.date)}</td>
-                  <td>{d.clientCode}</td>
-                  <td>{d.billTo ?? '-'}</td>
-                  <td>{d.declareNo ?? '-'}</td>
-                  {shipCols && <td>{d.declareDate ? fmtDate(d.declareDate) : '-'}</td>}
-                  {shipCols && <td>{d.quantityText ?? '-'}</td>}
-                  {shipCols && (
-                    <td>{d.transportMode ? (MODE[d.transportMode] ?? d.transportMode) : '-'}</td>
+                  {show('number') && (
+                    <td className={cls('number', 'val-bold')}>{r.number ?? r.declareNo ?? '-'}</td>
                   )}
-                  <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtMoney(d.total)}</td>
+                  {show('date') && <td className={cls('date')}>{fmtDate(r.date)}</td>}
+                  {show('client') && (
+                    <td className={cls('client')} title={r.clientName}>
+                      {r.clientCode}
+                    </td>
+                  )}
+                  {show('billTo') && (
+                    <td className={cls('billTo', d.ellipsis)} title={r.billTo ?? undefined}>
+                      {r.billTo ?? '-'}
+                    </td>
+                  )}
+                  {show('declareNo') && <td className={cls('declareNo')}>{r.declareNo ?? '-'}</td>}
+                  {show('declareDate') && (
+                    <td className={cls('declareDate')}>
+                      {r.declareDate ? fmtDate(r.declareDate) : '-'}
+                    </td>
+                  )}
+                  {show('quantity') && <td className={cls('quantity')}>{r.quantityText ?? '-'}</td>}
+                  {show('freight') && (
+                    <td className={cls('freight')}>
+                      {r.transportMode ? (MODE[r.transportMode] ?? r.transportMode) : '-'}
+                    </td>
+                  )}
+                  <td className={cls('total', d.money)}>{fmtMoney(r.total)}</td>
                   <td>
-                    <Pill tone={DOC_STATUS_PILL[d.status].tone}>
-                      {DOC_STATUS_PILL[d.status].label}
+                    <Pill tone={DOC_STATUS_PILL[r.status].tone}>
+                      {DOC_STATUS_PILL[r.status].label}
                     </Pill>
                   </td>
                 </tr>

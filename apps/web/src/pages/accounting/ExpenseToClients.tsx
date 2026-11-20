@@ -7,11 +7,12 @@ import { ErrorBanner, Modal, Pager, ui } from '../../components/ui';
 import { SearchBox } from '../../components/SearchBox';
 import { DirectionToggle } from '../../components/DirectionToggle';
 import { useToast } from '../../components/Toast';
-import { fmtDateFull, fmtMoney } from '../../lib/format';
+import { fmtMoney } from '../../lib/format';
 import { icons } from '../../layout/icons';
 import { MODE, MONTHS, REVIEW } from './CreditNotesReview';
 import s from './CreditNotesReview.module.css';
 import { ReviewTabs } from './ReviewTabs';
+import { ClientCell, DeclareCell, ShipmentCell } from './reviewCells';
 
 /**
  * Accounting → Expense to Clients: Operations' submitted Record Summaries, for accounting to
@@ -124,29 +125,25 @@ export function ExpenseToClients() {
             <thead>
               <tr>
                 <th>No.</th>
-                <th>Client</th>
-                <th>Type</th>
-                <th>Declare No.</th>
-                <th>Date</th>
+                <th>Client · Type</th>
+                <th>Declare No. · Date</th>
                 <th>Invoice No.</th>
-                <th>Quantity</th>
-                <th>Port</th>
-                <th>Shipment by</th>
-                <th className={s.num}>Total</th>
+                <th>Shipment</th>
+                <th className={s.right}>Total</th>
                 <th>Status</th>
               </tr>
             </thead>
             <tbody>
               {list.isLoading && (
                 <tr>
-                  <td colSpan={11} className={s.empty}>
+                  <td colSpan={7} className={s.empty}>
                     Loading…
                   </td>
                 </tr>
               )}
               {list.data?.data.length === 0 && (
                 <tr>
-                  <td colSpan={11} className={s.empty}>
+                  <td colSpan={7} className={s.empty}>
                     <span className={s.emptyIcon}>
                       {icons.recordsummary({ width: 22, height: 22 })}
                     </span>
@@ -170,20 +167,20 @@ export function ExpenseToClients() {
                 >
                   <td className={s.muted}>{(q.page - 1) * q.pageSize + i + 1}</td>
                   <td>
-                    <span className={s.client}>{r.clientName.toUpperCase()}</span>
+                    <ClientCell name={r.clientName} direction={r.direction} />
                   </td>
                   <td>
-                    <span className={`${s.type} ${r.direction === 'IMPORT' ? s.imp : s.exp}`}>
-                      {r.direction === 'IMPORT' ? 'IMPORT' : 'EXPORT'}
-                    </span>
+                    <DeclareCell declareNo={r.declareNo} date={r.date} />
                   </td>
-                  <td className={s.mono}>{r.declareNo ?? '-'}</td>
-                  <td>{fmtDateFull(r.date)}</td>
                   <td className={s.mono}>{r.invNo ?? '-'}</td>
-                  <td>{r.quantityText ?? '-'}</td>
-                  <td>{r.port ?? '-'}</td>
-                  <td>{MODE[r.transportMode] ?? '-'}</td>
-                  <td className={`${s.num} ${s.fee}`}>{fmtMoney(r.total)}</td>
+                  <td>
+                    <ShipmentCell
+                      quantity={r.quantityText}
+                      port={r.port}
+                      mode={MODE[r.transportMode] ?? null}
+                    />
+                  </td>
+                  <td className={`${s.right} ${s.fee}`}>{fmtMoney(r.total)}</td>
                   <td>
                     {/* Approve and Revise are inside the record summary, as in Chea Payments. */}
                     {r.status === 'DRAFT' ? (

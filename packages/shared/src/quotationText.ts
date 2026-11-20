@@ -32,7 +32,8 @@ const FULL_WIDTH: Record<string, string> = {
   '－': '-',
 };
 // CJK scripts and symbols, Hangul and Kana, compatibility ideographs and forms, full-width forms.
-const CJK = /[\u2E80-\u2FFF\u3000-\u303F\u3040-\u30FF\u3100-\u31FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF]/g;
+const CJK =
+  /[\u2E80-\u2FFF\u3000-\u303F\u3040-\u30FF\u3100-\u31FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF]/g;
 
 /** The English text only: CJK dropped, punctuation made plain, leftover brackets tidied. */
 export function toEnglish(value: string | null | undefined): string {
