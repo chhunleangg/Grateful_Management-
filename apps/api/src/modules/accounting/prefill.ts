@@ -175,8 +175,9 @@ async function applyQuotationRates(
     sql`
     SELECT q.id, q.quote_no AS "quoteNo", q.version
     FROM quotations q
-    WHERE q.client_id = ${c.clientId} AND q.template_key = ${templateKey}
-      AND q.status = 'ACCEPTED' AND q.deleted_at IS NULL
+    WHERE q.client_id = ${c.clientId}
+      AND (q.template_key = ${templateKey} OR coalesce(q.sections, '[]'::jsonb) ? ${templateKey})
+      AND q.kind = 'RATE_SHEET' AND q.status = 'ACCEPTED' AND q.deleted_at IS NULL
     ORDER BY q.quote_date DESC, q.version DESC, q.created_at DESC
     LIMIT 1`,
   );
@@ -193,7 +194,10 @@ async function applyQuotationRates(
   const quoteLines = quote
     ? await queryRows<{ cells: Record<string, string> }>(
         db,
-        sql`SELECT cells FROM quotation_lines WHERE quotation_id = ${quote.id} ORDER BY line_no`,
+        // Only this port's rows on a quotation of several.
+        sql`SELECT l.cells FROM quotation_lines l JOIN quotations q ON q.id = l.quotation_id
+            WHERE l.quotation_id = ${quote.id} AND coalesce(l.template_key, q.template_key) = ${templateKey}
+            ORDER BY l.line_no`,
       )
     : [];
   const quotedCharges = quoteLines

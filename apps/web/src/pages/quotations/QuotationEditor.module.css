@@ -353,3 +353,96 @@
     grid-template-columns: 1fr;
   }
 }
+/* Services for the port: tick to quote one (named in Manage services, priced here). */
+.servicePicker {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border: 1px dashed var(--border-subtle);
+  border-radius: 8px;
+}
+.servicePickerHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.manageServices {
+  padding: 4px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: transparent;
+  font-family: var(--font-main);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent-primary);
+  cursor: pointer;
+}
+.manageServices:hover {
+  border-color: var(--accent-primary);
+}
+.serviceChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.serviceChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+.serviceChip input {
+  margin: 0;
+  accent-color: var(--accent-primary);
+}
+.serviceChip[data-on] {
+  border-color: var(--accent-primary);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+.serviceNote {
+  font-size: 13px;
+  color: var(--text-tertiary);
+}
+.serviceName {
+  padding: 9px 2px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+/* Terms: the printed sentence with its numbers typed in place. */
+.terms p {
+  margin: 0 0 10px;
+  font-size: 13.5px;
+  line-height: 2.2;
+  color: var(--text-primary);
+}
+.terms :global(.form-field-box).termInput {
+  display: inline-block;
+  width: 72px;
+  height: 34px;
+  margin: 0 2px;
+  text-align: center;
+}
+.terms :global(.form-field-box).termDate {
+  display: inline-block;
+  width: 160px;
+  height: 34px;
+  margin: 0 2px;
+}
+.termHint {
+  font-size: 12.5px;
+  color: var(--text-tertiary);
+}

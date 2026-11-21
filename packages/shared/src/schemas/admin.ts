@@ -28,6 +28,15 @@ import {
 import { clientScopesSchema } from './auth';
 import { paginationQuerySchema } from './common';
 import { boolParam, decimal, optDateTime, optText, optUuid } from './fields';
+import {
+  RATE_BASIS_CODES,
+  RATE_METHODS,
+  type EstimateMeta,
+  type EstimateTotals,
+  type QuoteChargeType,
+  type QuoteRateLine,
+  type QuoteShipment,
+} from '../quotePricing';
 
 /* ------------------------------ Passwords ------------------------------ */
 
@@ -272,40 +281,122 @@ export interface DeclarationRegisterRow {
 
 /* ------------------------------ Quotations ------------------------------ */
 
-export const quotationInputSchema = z.object({
-  templateKey: z.string().min(1, 'Choose a service category'),
-  clientId: optUuid,
-  toName: z.string().trim().min(2, 'Who is the quotation for?').max(200),
-  attn: optText(120),
-  quoteDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Enter a date'),
-  paymentTermDays: z.coerce
-    .number()
-    .int()
-    .min(0)
-    .max(365)
-    .nullish()
-    .transform((v) => v ?? null),
-  latePenaltyPctPerDay: decimal(3, { min: 0 }),
-  /** Free-text conditions; the priced items are `charges`. */
-  notes: optText(4000),
-  /** One object per row: column key → displayed text ("As per receipt", "60", "5/10/15"). */
-  lines: z.array(z.record(z.string().max(300))).min(1, 'Add at least one row'),
-  /** Our cost per rate row, as `lines` (column key → cost); saved only with quotations:cost. */
-  costs: z.array(z.record(z.string().max(300))).optional(),
-  /** Extra charges under the rates (Red signal 45 / Shipment…), picked on bills and summaries. */
-  charges: z
-    .array(
-      z.object({
-        description: z.string().trim().min(1, 'Name each extra charge').max(200),
-        amount: decimal(2, { min: 0 }),
-        unit: optText(40),
-        remark: optText(500),
-        /** Our cost (quotations:cost only). */
-        cost: decimal(2, { min: 0 }).optional(),
-      }),
-    )
-    .default([]),
+const quoteIsoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const optIsoDate = quoteIsoDate
+  .nullish()
+  .or(z.literal('').transform(() => null))
+  .transform((v) => v || null);
+const num0 = z.coerce.number().min(0).max(1e9);
+export const quoteShipmentSchema = z.object({
+  c20: z.coerce.number().int().min(0).max(999).default(0),
+  c40: z.coerce.number().int().min(0).max(999).default(0),
+  w20: num0.nullish().transform((v) => v ?? null),
+  w40: num0.nullish().transform((v) => v ?? null),
+  cbm: num0.nullish().transform((v) => v ?? null),
+  kg: num0.nullish().transform((v) => v ?? null),
+  truck: z.enum(['', ...RATE_BASIS_CODES] as [string, ...string[]]).default(''),
+  trucks: z.coerce.number().int().min(0).max(99).default(1),
+  optional: z.array(z.string()).default([]),
 });
+const estimateMetaSchema = z.object({
+  basis: z.enum(RATE_BASIS_CODES as [string, ...string[]]).nullable(),
+  basisLabel: z.string().max(60),
+  qty: num0.nullable(),
+  unitPrice: num0.nullable(),
+  original: num0.nullable(),
+  amount: num0.nullable(),
+  pass: z.boolean(),
+  taxable: z.boolean(),
+  tba: z.boolean(),
+  rateText: z.string().max(300).nullable(),
+  chargeId: z.string().uuid().nullable(),
+  reason: z.string().max(300).default(''),
+});
+export const QUOTATION_KINDS = ['RATE_SHEET', 'ESTIMATE'] as const;
+export type QuotationKind = (typeof QUOTATION_KINDS)[number];
+/** A condition printed under the rates, in English (and Chinese, if any). */
+export interface QuotationTerm {
+  en: string;
+  zh: string;
+}
+const termSchema = z.object({
+  en: z.string().trim().min(1).max(600),
+  zh: z.string().max(300).default(''),
+});
+
+export const quotationInputSchema = z
+  .object({
+    templateKey: z.string().min(1, 'Choose a service category'),
+    clientId: optUuid,
+    toName: z.string().trim().min(2, 'Who is the quotation for?').max(200),
+    attn: optText(120),
+    quoteDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Enter a date'),
+    paymentTermDays: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(365)
+      .nullish()
+      .transform((v) => v ?? null),
+    latePenaltyPctPerDay: decimal(3, { min: 0 }),
+    /** Valid from (clearance date); blank = from the quotation date. */
+    validFrom: optIsoDate,
+    /** Until further notice (default), or to this date. */
+    untilFurtherNotice: z.boolean().default(true),
+    validTo: optIsoDate,
+    /** "Import Clearance Quotation (BY SEA) (Tax Exemption)". */
+    subject: optText(300),
+    /** Rate quotation (the rate card) or a shipment estimate (amounts, VAT, total). */
+    kind: z.enum(QUOTATION_KINDS).default('RATE_SHEET'),
+    /** Its ports in order (I., II., …); none = just `templateKey`. */
+    sections: z.array(z.string().min(1)).optional(),
+    /** Each line's port (as `lines`); none = the first. */
+    lineSections: z.array(z.string()).optional(),
+    /** Estimate lines: basis, qty, unit price, amount… (as `lines`). */
+    lineMeta: z.array(estimateMetaSchema.nullable()).optional(),
+    /** Conditions printed under the rates; also listed as extra charges for bills. */
+    terms: z.array(termSchema).optional(),
+    shipment: quoteShipmentSchema.nullish(),
+    discountType: z.enum(['NONE', 'PERCENT', 'AMOUNT']).default('NONE'),
+    discountValue: num0.default(0),
+    /** 0 or 0.10. */
+    vatRate: z.coerce.number().min(0).max(1).default(0),
+    /** Free-text conditions; the priced items are `charges`. */
+    notes: optText(4000),
+    /** One object per row: column key → displayed text ("As per receipt", "60", "5/10/15"). */
+    lines: z.array(z.record(z.string().max(300))).min(1, 'Add at least one row'),
+    /** Our cost per rate row, as `lines` (column key → cost); saved only with quotations:cost. */
+    costs: z.array(z.record(z.string().max(300))).optional(),
+    /** Extra charges under the rates (Red signal 45 / Shipment…), picked on bills and summaries. */
+    charges: z
+      .array(
+        z.object({
+          description: z.string().trim().min(1, 'Name each extra charge').max(200),
+          amount: decimal(2, { min: 0 }),
+          unit: optText(40),
+          remark: optText(500),
+          /** Our cost (quotations:cost only). */
+          cost: decimal(2, { min: 0 }).optional(),
+        }),
+      )
+      .default([]),
+  })
+  .superRefine((v, ctx) => {
+    if (!v.untilFurtherNotice && (!v.validTo || (v.validFrom && v.validTo < v.validFrom)))
+      ctx.addIssue({
+        code: 'custom',
+        path: ['validTo'],
+        message: 'Valid-to date must be on or after the valid-from date',
+      });
+    v.lineMeta?.forEach((m, i) => {
+      if (m && m.unitPrice !== m.original && !m.reason.trim())
+        ctx.addIssue({
+          code: 'custom',
+          path: ['lineMeta', i, 'reason'],
+          message: `Give a reason for the changed price on line ${i + 1}`,
+        });
+    });
+  });
 export type QuotationInput = z.input<typeof quotationInputSchema>;
 
 export const quotationListQuerySchema = paginationQuerySchema.extend({
@@ -322,7 +413,121 @@ export interface QuotationTemplate {
   columns: { key: string; label: string; type: 'wide' | 'text' | 'num' | 'remark' }[];
   defaultRows: string[][];
   notes: string | null;
+  /** Charge basis: SEA (20'/40'/LCL…) or AIR (weight breaks). */
+  mode: QuotationMode;
+  direction: QuotationDirection;
+  /** Setup › Services: IMP-SEA-SIH, the port code, the section title printed, active. */
+  code: string;
+  port: string;
+  title: string;
+  titleZh: string | null;
+  active: boolean;
+  /** Conditions printed under this service. */
+  terms: QuotationTerm[];
 }
+
+export const quotationLaneInputSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z0-9-]+$/, 'Code: use capital letters, digits and dashes, e.g. IMP-SEA-KPT'),
+  direction: z.enum(['IMPORT', 'EXPORT']),
+  mode: z.enum(['SEA', 'AIR']),
+  port: z.string().trim().toUpperCase().min(1, 'Enter the port code, e.g. PNH').max(20),
+  title: z.string().trim().min(2, 'Enter the section title printed on the quotation').max(200),
+  titleZh: optText(200),
+  active: z.boolean().default(true),
+  terms: z.array(termSchema).max(60).default([]),
+});
+export type QuotationLaneInput = z.input<typeof quotationLaneInputSchema>;
+
+const rateValueSchema = z.object({
+  b: z.enum(RATE_BASIS_CODES as [string, ...string[]]),
+  m: z.enum(RATE_METHODS),
+  a: num0.nullish(),
+  cbm: num0.nullish(),
+  ton: num0.nullish(),
+  min: num0.nullish(),
+  addOn: num0.nullish(),
+  extra: num0.nullish(),
+  text: z.string().max(120).nullish(),
+});
+export const quotationRateInputSchema = z.object({
+  templateKey: z.string().min(1),
+  chargeId: z.string().uuid('Choose a charge'),
+  clientId: optUuid,
+  label: z.string().trim().min(1, 'Enter the line number, e.g. 2 or 1A').max(10),
+  unit: optText(80),
+  remark: optText(300),
+  optional: z.boolean().default(false),
+  values: z.array(rateValueSchema).min(1, 'Tick at least one column with a price'),
+  sortOrder: z.coerce.number().int().min(0).max(100000).optional(),
+});
+export type QuotationRateInput = z.input<typeof quotationRateInputSchema>;
+export type QuotationRate = QuoteRateLine;
+
+/** How a port prices: SEA = 20'/40'/LCL (container ports, dry port, land border), AIR = weight breaks. */
+export const QUOTATION_MODES = ['SEA', 'AIR'] as const;
+export type QuotationMode = (typeof QUOTATION_MODES)[number];
+export type QuotationDirection = 'IMPORT' | 'EXPORT';
+
+/** A port's charge basis, from its template: air ports price by weight break. */
+export const templateMode = (t: { key: string; label: string }): QuotationMode =>
+  /(^|_)air($|_)/i.test(t.key) || /\bAIR(PORT)?\b/i.test(t.label) ? 'AIR' : 'SEA';
+export const templateDirection = (t: { key: string; label: string }): QuotationDirection =>
+  /^export/i.test(t.key) || /\bEXPORT\b/i.test(t.label) ? 'EXPORT' : 'IMPORT';
+
+export const QUOTE_CHARGE_CATEGORIES = [
+  'Trucking',
+  'Clearance',
+  'Handling',
+  'Port',
+  'Government',
+  'Surcharge',
+  'Other',
+] as const;
+
+/** A charge type (Setup › Charges): one catalog for every port; ports price it in Rates. */
+export interface QuotationService extends QuoteChargeType {
+  mode: 'ALL' | QuotationMode;
+  direction: 'ALL' | QuotationDirection;
+}
+
+export const quotationServiceInputSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z0-9-]*$/, 'Code: use capital letters, digits and dashes, e.g. STORAGE')
+    .max(30)
+    .nullish()
+    .transform((v) => v || null),
+  name: z.string().trim().min(2, 'Enter the English name').max(200),
+  nameZh: optText(200),
+  category: z.enum(QUOTE_CHARGE_CATEGORIES).default('Other'),
+  passThrough: z.boolean().default(false),
+  taxable: z.boolean().default(true),
+  active: z.boolean().default(true),
+  mode: z.enum(['ALL', 'SEA', 'AIR']).default('ALL'),
+  direction: z.enum(['ALL', 'IMPORT', 'EXPORT']).default('ALL'),
+  remark: optText(300),
+  sortOrder: z.coerce.number().int().min(0).max(10000).optional(),
+});
+export type QuotationServiceInput = z.input<typeof quotationServiceInputSchema>;
+
+/** Services offered at a port: same mode (or ALL) and same direction (or ALL). */
+export const servicesForTemplate = (
+  services: readonly QuotationService[],
+  t: { key: string; label: string },
+) => {
+  const mode = templateMode(t);
+  const direction = templateDirection(t);
+  return services.filter(
+    (s) =>
+      (s.mode === 'ALL' || s.mode === mode) && (s.direction === 'ALL' || s.direction === direction),
+  );
+};
 
 export interface QuotationRow {
   id: string;
@@ -339,17 +544,49 @@ export interface QuotationRow {
   /** Extra charges listed under the rates. */
   chargeCount: number;
   isLatest: boolean;
+  kind: QuotationKind;
+  subject: string | null;
+  /** Service codes of its ports (IMP-SEA-SIH…), in order. */
+  laneCodes: string[];
+  /** Its ports' template keys, in order (the first is `templateKey`). */
+  sectionKeys: string[];
+  validTo: string | null;
+  untilFurtherNotice: boolean;
+  /** Estimates: the estimated total (USD). */
+  total: number | null;
+}
+
+/** One port of a quotation (I., II., …). */
+export interface QuotationSection {
+  templateKey: string;
+  label: string;
+  title: string;
+  titleZh: string | null;
+  code: string;
+  mode: QuotationMode;
+  direction: QuotationDirection;
+  columns: QuotationTemplate['columns'];
+}
+
+export interface QuotationHistoryEntry {
+  status: QuotationStatus;
+  by: string | null;
+  at: string;
+  note: string | null;
 }
 
 export interface QuotationDetail extends Omit<
   QuotationRow,
-  'lineCount' | 'chargeCount' | 'isLatest'
+  'lineCount' | 'chargeCount' | 'isLatest' | 'laneCodes' | 'total' | 'sectionKeys'
 > {
   attn: string | null;
   paymentTermDays: number | null;
   latePenaltyPctPerDay: string | null;
+  validFrom: string | null;
   notes: string | null;
   docTitle: string;
+  /** Signs the quotation ("Best regards, …"): whoever made it. */
+  createdByName: string | null;
   columns: QuotationTemplate['columns'];
   lines: Record<string, string>[];
   /** Our cost per rate row (as `lines`); only for people with quotations:cost. */
@@ -363,6 +600,20 @@ export interface QuotationDetail extends Omit<
     cost?: string | null;
   }[];
   versions: { id: string; version: number; status: QuotationStatus; quoteDate: string }[];
+  validTo: string | null;
+  sections: QuotationSection[];
+  /** Each line's port (as `lines`). */
+  lineSections: string[];
+  /** Estimate lines' basis, qty, price and amount (as `lines`; null on rate sheets). */
+  lineMeta: (EstimateMeta | null)[];
+  /** Conditions printed under the rates (null on older quotations: their extra charges). */
+  terms: QuotationTerm[] | null;
+  shipment: QuoteShipment | null;
+  discountType: 'NONE' | 'PERCENT' | 'AMOUNT';
+  discountValue: number;
+  vatRate: number;
+  totals: EstimateTotals | null;
+  history: QuotationHistoryEntry[];
 }
 
 /* ------------------------------ Settings ------------------------------ */

@@ -1,16 +1,21 @@
 import { Router, type Request } from 'express';
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   decimal,
+  estimateTotals,
   hasPermission,
+  parseChargeLine,
   parseChargeLines,
+  QUOTATION_STATUSES,
   quotationInputSchema,
   quotationListQuerySchema,
   toEnglish,
+  type EstimateMeta,
+  type QuoteShipment,
   type QuotationDetail,
   type QuotationRow,
-  type QuotationTemplate,
+  type QuotationStatus,
 } from '@gs/shared';
 import { db, type Tx } from '../../db/client';
 import {
@@ -18,6 +23,7 @@ import {
   quotationCharges,
   quotationLines,
   quotations,
+  quotationStatusHistory,
   quotationTemplates,
 } from '../../db/schema';
 import { requireAuth, requirePermission } from '../../middleware/auth';
@@ -28,6 +34,7 @@ import { excelUpload, requireFile } from '../../lib/http';
 import { likePattern, paginate, queryRows, toPaginated, whereAll } from '../../lib/listing';
 import { nextNumber } from '../../lib/numbering';
 import { parseQuotationWorkbook } from './import';
+import { quotationSetupRouter, toTemplate } from './setup';
 import {
   allowedClients,
   assertClientAllowed,
@@ -58,14 +65,8 @@ quotationsRouter.param('id', async (req, _res, next, id: string) => {
   }
 });
 
-quotationsRouter.get('/templates', async (_req, res) => {
-  res.json(
-    (await db
-      .select()
-      .from(quotationTemplates)
-      .orderBy(asc(quotationTemplates.sortOrder))) as unknown as QuotationTemplate[],
-  );
-});
+// Setup: services (ports), charges and rates; before the /:id routes.
+quotationsRouter.use(quotationSetupRouter);
 
 quotationsRouter.get('/', async (req, res) => {
   const q = parse(quotationListQuerySchema, req.query);
@@ -74,7 +75,11 @@ quotationsRouter.get('/', async (req, res) => {
   if (q.clientId) c.push(sql`qt.client_id = ${q.clientId}`);
   const scoped = clientCondition(sql`qt.client_id`, scopeClients(req));
   if (scoped) c.push(scoped);
-  if (q.templateKey) c.push(sql`qt.template_key = ${q.templateKey}`);
+  // A quotation of several ports counts for each of them.
+  if (q.templateKey)
+    c.push(
+      sql`(qt.template_key = ${q.templateKey} OR coalesce(qt.sections, '[]'::jsonb) ? ${q.templateKey})`,
+    );
   if (q.latestOnly)
     c.push(
       sql`NOT EXISTS (SELECT 1 FROM quotations n WHERE n.quote_no = qt.quote_no AND n.version > qt.version AND n.deleted_at IS NULL)`,
@@ -91,6 +96,12 @@ quotationsRouter.get('/', async (req, res) => {
            (SELECT count(*) FROM quotation_lines l WHERE l.quotation_id = qt.id)::int AS "lineCount",
            (SELECT count(*) FROM quotation_charges x WHERE x.quotation_id = qt.id)::int AS "chargeCount",
            NOT EXISTS (SELECT 1 FROM quotations n WHERE n.quote_no = qt.quote_no AND n.version > qt.version AND n.deleted_at IS NULL) AS "isLatest",
+           qt.kind, qt.subject, to_char(qt.valid_to, 'YYYY-MM-DD') AS "validTo", qt.until_further_notice AS "untilFurtherNotice",
+           (qt.totals->>'total')::float8 AS total,
+           coalesce(qt.sections, jsonb_build_array(qt.template_key)) AS "sectionKeys",
+           (SELECT coalesce(jsonb_agg(coalesce(tt.code, upper(tt.key)) ORDER BY e.ord), '[]'::jsonb)
+              FROM jsonb_array_elements_text(coalesce(qt.sections, jsonb_build_array(qt.template_key))) WITH ORDINALITY e(k, ord)
+              JOIN quotation_templates tt ON tt.key = e.k) AS "laneCodes",
            count(*) OVER () AS total_count
     FROM quotations qt JOIN quotation_templates t ON t.key = qt.template_key LEFT JOIN clients c ON c.id = qt.client_id
     ${whereAll(c)} ORDER BY qt.quote_date DESC, qt.quote_no DESC, qt.version DESC ${paginate(q.page, q.pageSize)}`,
@@ -190,6 +201,7 @@ quotationsRouter.post('/import', write, excelUpload, async (req, res) => {
         quoteDate: quote.quoteDate,
         paymentTermDays: quote.paymentTermDays,
         latePenaltyPctPerDay: null,
+        validFrom: null,
         // The notes become the extra-charges list (English only).
         notes: null,
         lines: quote.lines,
@@ -208,6 +220,7 @@ quotationsRouter.post('/import', write, excelUpload, async (req, res) => {
         })
         .returning();
       await writeLines(tx, row!.id, input);
+      await logStatus(tx, row!.id, 'ACCEPTED', req, `Imported from ${file.originalname}`);
       await audit(
         tx,
         {
@@ -240,18 +253,46 @@ quotationsRouter.post('/import', write, excelUpload, async (req, res) => {
 /** Costs and margins: only with quotations:cost (Sales Manager); others see client prices. */
 const canCost = (req: Request) => hasPermission(req.auth?.permissions ?? [], 'quotations:cost');
 
+/** A rate row's Chinese name, kept beside the English text (everything else is English only). */
+const ZH_KEY = 'descZh';
+const english = (cells: Record<string, string>) =>
+  Object.fromEntries(
+    Object.entries(cells).map(([k, v]) => [
+      k,
+      k === ZH_KEY ? String(v ?? '').trim() : toEnglish(v),
+    ]),
+  );
+
 async function getDetail(id: string, withCost = false): Promise<QuotationDetail> {
   const [q] = await queryRows<
-    Omit<QuotationDetail, 'lines' | 'charges' | 'versions' | 'columns'> & {
+    Omit<
+      QuotationDetail,
+      | 'lines'
+      | 'charges'
+      | 'versions'
+      | 'columns'
+      | 'sections'
+      | 'lineSections'
+      | 'lineMeta'
+      | 'history'
+    > & {
       columns: QuotationDetail['columns'];
+      sectionKeys: string[] | null;
+      discountValue: string;
+      vatRate: string;
     }
   >(
     db,
     sql`
     SELECT qt.id, qt.quote_no AS "quoteNo", qt.version, qt.status, qt.template_key AS "templateKey", t.label AS "templateLabel", t.doc_title AS "docTitle",
            t.columns, qt.client_id AS "clientId", c.name AS "clientName", qt.to_name AS "toName", qt.attn, to_char(qt.quote_date, 'YYYY-MM-DD') AS "quoteDate",
-           qt.payment_term_days AS "paymentTermDays", qt.late_penalty_pct_per_day::text AS "latePenaltyPctPerDay", qt.notes
+           qt.payment_term_days AS "paymentTermDays", qt.late_penalty_pct_per_day::text AS "latePenaltyPctPerDay",
+           to_char(qt.valid_from, 'YYYY-MM-DD') AS "validFrom", to_char(qt.valid_to, 'YYYY-MM-DD') AS "validTo",
+           qt.until_further_notice AS "untilFurtherNotice", qt.subject, qt.kind, qt.sections AS "sectionKeys", qt.terms,
+           qt.shipment, qt.discount_type AS "discountType", qt.discount_value::text AS "discountValue",
+           qt.vat_rate::text AS "vatRate", qt.totals, qt.notes, u.full_name AS "createdByName"
     FROM quotations qt JOIN quotation_templates t ON t.key = qt.template_key LEFT JOIN clients c ON c.id = qt.client_id
+    LEFT JOIN users u ON u.id = qt.created_by_id
     WHERE qt.id = ${id} AND qt.deleted_at IS NULL`,
   );
   if (!q) throw notFound('Quotation');
@@ -272,12 +313,45 @@ async function getDetail(id: string, withCost = false): Promise<QuotationDetail>
     SELECT id, version, status, to_char(quote_date, 'YYYY-MM-DD') AS "quoteDate" FROM quotations
     WHERE quote_no = ${q.quoteNo} AND deleted_at IS NULL ORDER BY version DESC`,
   );
+  const keys = q.sectionKeys?.length ? q.sectionKeys : [q.templateKey];
+  const templates = await db
+    .select()
+    .from(quotationTemplates)
+    .where(inArray(quotationTemplates.key, keys));
+  const sections = keys
+    .map((k) => templates.find((t) => t.key === k))
+    .filter((t): t is NonNullable<typeof t> => !!t)
+    .map((row) => {
+      const t = toTemplate(row);
+      return {
+        templateKey: t.key,
+        label: t.label,
+        title: t.title,
+        titleZh: t.titleZh,
+        code: t.code,
+        mode: t.mode,
+        direction: t.direction,
+        columns: t.columns,
+      };
+    });
+  const history = await queryRows<QuotationDetail['history'][number]>(
+    db,
+    sql`SELECT h.status, u.full_name AS by, h.created_at AS at, h.note FROM quotation_status_history h
+        LEFT JOIN users u ON u.id = h.by_id WHERE h.quotation_id = ${id} ORDER BY h.created_at, h.id`,
+  );
+  const { sectionKeys: _k, ...head } = q;
   return {
-    ...q,
+    ...head,
+    discountValue: Number(q.discountValue),
+    vatRate: Number(q.vatRate),
     lines: lines.map((l) => l.cells),
     ...(withCost ? { costs: lines.map((l) => l.costs ?? {}) } : {}),
+    lineSections: lines.map((l) => l.templateKey ?? q.templateKey),
+    lineMeta: lines.map((l) => l.meta ?? null),
+    sections,
     charges,
     versions,
+    history,
   };
 }
 
@@ -290,7 +364,10 @@ function amounts(cells: Record<string, string>): Record<string, number> {
   );
 }
 
-/** The rates and the extra charges, in English only (any Chinese is dropped). */
+/** The quotation's ports, in order: `sections`, or just its template. */
+const sectionKeysOf = (v: Input) => (v.sections?.length ? v.sections : [v.templateKey]);
+
+/** The rates and the extra charges, in English only (any Chinese is dropped, but descZh). */
 async function writeLines(tx: Tx, quotationId: string, input: Input, withCost = false) {
   // Without quotations:cost the costs already set stay as they were (by row, by charge name).
   const oldLines = withCost
@@ -307,23 +384,35 @@ async function writeLines(tx: Tx, quotationId: string, input: Input, withCost = 
         .from(quotationCharges)
         .where(eq(quotationCharges.quotationId, quotationId));
   await tx.delete(quotationLines).where(eq(quotationLines.quotationId, quotationId));
+  const keys = sectionKeysOf(input);
   const rows = input.lines
     .map((l, i) => ({
-      cells: Object.fromEntries(Object.entries(l).map(([k, v]) => [k, toEnglish(v)])),
+      cells: english(l),
       costs: withCost
         ? Object.fromEntries(Object.entries(input.costs?.[i] ?? {}).filter(([, v]) => v.trim()))
         : (oldLines[i]?.costs ?? {}),
+      templateKey: keys.includes(input.lineSections?.[i] ?? '')
+        ? input.lineSections![i]!
+        : keys[0]!,
+      meta: (input.lineMeta?.[i] ?? null) as EstimateMeta | null,
     }))
-    .filter((l) => Object.values(l.cells).some((v) => v.trim()));
+    .filter((l) => Object.entries(l.cells).some(([k, v]) => k !== ZH_KEY && v.trim()));
   await tx.delete(quotationCharges).where(eq(quotationCharges.quotationId, quotationId));
-  const charges = input.charges
+  // The conditions printed under the rates are also the extra charges bills pick by name.
+  const fromTerms =
+    !input.charges.length && input.terms?.length
+      ? input.terms.map((t) => parseChargeLine(t.en)).filter((c): c is NonNullable<typeof c> => !!c)
+      : [];
+  const charges = [...input.charges, ...fromTerms]
     .map((c) => ({
       description: toEnglish(c.description),
       amount: c.amount,
       unit: c.unit ? toEnglish(c.unit) || null : null,
       remark: c.remark ? toEnglish(c.remark) || null : null,
       cost: withCost
-        ? (c.cost ?? null)
+        ? 'cost' in c
+          ? ((c as { cost?: string | null }).cost ?? null)
+          : null
         : (oldCharges.find((o) => o.description === toEnglish(c.description))?.cost ?? null),
     }))
     .filter((c) => c.description);
@@ -333,12 +422,15 @@ async function writeLines(tx: Tx, quotationId: string, input: Input, withCost = 
       .values(charges.map((c, i) => ({ ...c, quotationId, lineNo: i + 1 })));
   if (rows.length)
     await tx.insert(quotationLines).values(
-      rows.map(({ cells, costs }, i) => ({
+      rows.map(({ cells, costs, templateKey, meta }, i) => ({
         quotationId,
         lineNo: i + 1,
         cells,
         costs,
         amounts: amounts(cells),
+        // The first port's lines keep null, as single-port quotations always had.
+        templateKey: templateKey === input.templateKey ? null : templateKey,
+        meta,
       })),
     );
 }
@@ -351,16 +443,55 @@ async function assertTemplate(tx: Tx, key: string) {
   if (!t) throw businessRule('Unknown service category');
 }
 
-const header = (v: Input) => ({
-  templateKey: v.templateKey,
-  clientId: v.clientId,
-  toName: v.toName,
-  attn: v.attn,
-  quoteDate: v.quoteDate,
-  paymentTermDays: v.paymentTermDays,
-  latePenaltyPctPerDay: v.latePenaltyPctPerDay,
-  notes: v.notes ? toEnglish(v.notes) || null : null,
-});
+const header = (v: Input) => {
+  const keys = sectionKeysOf(v);
+  const estimate = v.kind === 'ESTIMATE';
+  return {
+    templateKey: keys[0]!,
+    clientId: v.clientId,
+    toName: v.toName,
+    attn: v.attn,
+    quoteDate: v.quoteDate,
+    paymentTermDays: v.paymentTermDays,
+    latePenaltyPctPerDay: v.latePenaltyPctPerDay,
+    validFrom: v.validFrom,
+    untilFurtherNotice: v.untilFurtherNotice,
+    validTo: v.untilFurtherNotice ? null : v.validTo,
+    subject: v.subject ? toEnglish(v.subject) || null : null,
+    kind: v.kind,
+    sections: keys.length > 1 ? keys : null,
+    terms: v.terms ? v.terms.map((t) => ({ en: toEnglish(t.en) || t.en, zh: t.zh.trim() })) : null,
+    shipment: estimate ? ((v.shipment ?? null) as QuoteShipment | null) : null,
+    discountType: estimate ? v.discountType : 'NONE',
+    discountValue: String(estimate ? v.discountValue : 0),
+    vatRate: String(estimate ? v.vatRate : 0),
+    // Worked out here from the lines, so the total always matches them.
+    totals: estimate
+      ? estimateTotals(
+          (v.lineMeta ?? []).filter((m): m is NonNullable<typeof m> => !!m),
+          v.discountType,
+          v.discountValue,
+          v.vatRate,
+        )
+      : null,
+    notes: v.notes ? toEnglish(v.notes) || null : null,
+  };
+};
+
+/** One row of the quotation's History. */
+const logStatus = (
+  tx: Tx,
+  quotationId: string,
+  status: QuotationStatus,
+  req: Request,
+  note?: string,
+) =>
+  tx.insert(quotationStatusHistory).values({
+    quotationId,
+    status,
+    byId: req.auth?.userId ?? null,
+    note: note ?? null,
+  });
 
 quotationsRouter.get('/:id', async (req, res) =>
   res.json(await getDetail(parse(idParam, req.params).id, canCost(req))),
@@ -370,7 +501,7 @@ quotationsRouter.post('/', write, async (req, res) => {
   const v = parse(quotationInputSchema, req.body);
   if (allowedClients(req)) assertClientAllowed(req, v.clientId);
   const id = await db.transaction(async (tx) => {
-    await assertTemplate(tx, v.templateKey);
+    for (const k of sectionKeysOf(v)) await assertTemplate(tx, k);
     const year = v.quoteDate.slice(0, 4);
     const quoteNo = `Q${year.slice(2)}-${String(await nextNumber(tx, `QUOTATION:${year}`)).padStart(3, '0')}`;
     const [row] = await tx
@@ -378,6 +509,7 @@ quotationsRouter.post('/', write, async (req, res) => {
       .values({ ...header(v), quoteNo, version: 1, createdById: req.auth!.userId })
       .returning();
     await writeLines(tx, row!.id, v, canCost(req));
+    await logStatus(tx, row!.id, 'DRAFT', req, 'Created');
     await audit(
       tx,
       {
@@ -406,7 +538,7 @@ quotationsRouter.put('/:id', write, async (req, res) => {
     if (!before) throw notFound('Quotation');
     if (before.status !== 'DRAFT')
       throw conflict('Only drafts can be edited. Use "Revise" to make a new version.');
-    await assertTemplate(tx, v.templateKey);
+    for (const k of sectionKeysOf(v)) await assertTemplate(tx, k);
     await tx.update(quotations).set(header(v)).where(eq(quotations.id, id));
     await writeLines(tx, id, v, canCost(req));
     await audit(tx, { action: 'UPDATE', entity: 'quotation', entityId: id, before, after: v }, req);
@@ -461,15 +593,31 @@ quotationsRouter.put('/:id/costs', requirePermission('quotations:cost'), async (
   res.json(await getDetail(id, true));
 });
 
-const NEXT: Record<string, string[]> = {
-  DRAFT: ['SENT'],
-  SENT: ['ACCEPTED', 'DRAFT'],
+/** Draft → (approval →) sent → client approved / rejected / expired / superseded. */
+const NEXT: Record<QuotationStatus, QuotationStatus[]> = {
+  DRAFT: ['PENDING_APPROVAL', 'SENT'],
+  PENDING_APPROVAL: ['DRAFT', 'SENT'],
+  SENT: ['ACCEPTED', 'REJECTED', 'EXPIRED', 'SUPERSEDED', 'DRAFT'],
   ACCEPTED: [],
+  REJECTED: [],
+  EXPIRED: [],
   SUPERSEDED: [],
+};
+const STATUS_WORD: Record<QuotationStatus, string> = {
+  DRAFT: 'draft',
+  PENDING_APPROVAL: 'pending approval',
+  SENT: 'sent',
+  ACCEPTED: 'client approved',
+  REJECTED: 'client rejected',
+  EXPIRED: 'expired',
+  SUPERSEDED: 'superseded',
 };
 quotationsRouter.post('/:id/status', write, async (req, res) => {
   const { id } = parse(idParam, req.params);
-  const { status } = parse(z.object({ status: z.enum(['DRAFT', 'SENT', 'ACCEPTED']) }), req.body);
+  const { status, note } = parse(
+    z.object({ status: z.enum(QUOTATION_STATUSES), note: z.string().trim().max(300).optional() }),
+    req.body,
+  );
   await db.transaction(async (tx) => {
     const [q] = await tx
       .select()
@@ -477,11 +625,10 @@ quotationsRouter.post('/:id/status', write, async (req, res) => {
       .where(and(eq(quotations.id, id), isNull(quotations.deletedAt)))
       .for('update');
     if (!q) throw notFound('Quotation');
-    if (!NEXT[q.status]!.includes(status))
-      throw conflict(
-        `A ${q.status.toLowerCase()} quotation can't be marked ${status.toLowerCase()}`,
-      );
+    if (!NEXT[q.status].includes(status))
+      throw conflict(`A ${STATUS_WORD[q.status]} quotation can't be marked ${STATUS_WORD[status]}`);
     await tx.update(quotations).set({ status }).where(eq(quotations.id, id));
+    await logStatus(tx, id, status, req, note);
     await audit(
       tx,
       {
@@ -496,6 +643,37 @@ quotationsRouter.post('/:id/status', write, async (req, res) => {
   });
   res.json(await getDetail(id, canCost(req)));
 });
+
+/** A copy of a quotation's lines and extra charges onto another. */
+async function copyContent(tx: Tx, fromId: string, toId: string) {
+  const lines = await tx
+    .select()
+    .from(quotationLines)
+    .where(eq(quotationLines.quotationId, fromId));
+  if (lines.length)
+    await tx.insert(quotationLines).values(
+      lines.map((l) => ({
+        quotationId: toId,
+        lineNo: l.lineNo,
+        cells: l.cells,
+        amounts: l.amounts,
+        costs: l.costs,
+        templateKey: l.templateKey,
+        meta: l.meta,
+      })),
+    );
+  const extras = await tx
+    .select()
+    .from(quotationCharges)
+    .where(eq(quotationCharges.quotationId, fromId));
+  if (extras.length)
+    await tx.insert(quotationCharges).values(
+      extras.map(({ id: _x, createdAt: _c2, updatedAt: _u2, ...c }) => ({
+        ...c,
+        quotationId: toId,
+      })),
+    );
+}
 
 /** New version as a draft copy; the previous version becomes Superseded. */
 quotationsRouter.post('/:id/revise', write, async (req, res) => {
@@ -524,30 +702,12 @@ quotationsRouter.post('/:id/revise', write, async (req, res) => {
         createdById: req.auth!.userId,
       })
       .returning();
-    const lines = await tx.select().from(quotationLines).where(eq(quotationLines.quotationId, id));
-    if (lines.length)
-      await tx.insert(quotationLines).values(
-        lines.map((l) => ({
-          quotationId: copy!.id,
-          lineNo: l.lineNo,
-          cells: l.cells,
-          amounts: l.amounts,
-          costs: l.costs,
-        })),
-      );
-    const extras = await tx
-      .select()
-      .from(quotationCharges)
-      .where(eq(quotationCharges.quotationId, id));
-    if (extras.length)
-      await tx.insert(quotationCharges).values(
-        extras.map(({ id: _x, createdAt: _c2, updatedAt: _u2, ...c }) => ({
-          ...c,
-          quotationId: copy!.id,
-        })),
-      );
-    if (q.status !== 'ACCEPTED')
+    await copyContent(tx, id, copy!.id);
+    await logStatus(tx, copy!.id, 'DRAFT', req, `Revised from v${q.version}`);
+    if (q.status !== 'ACCEPTED') {
       await tx.update(quotations).set({ status: 'SUPERSEDED' }).where(eq(quotations.id, id));
+      await logStatus(tx, id, 'SUPERSEDED', req, `By v${copy!.version}`);
+    }
     await audit(
       tx,
       {
@@ -556,6 +716,51 @@ quotationsRouter.post('/:id/revise', write, async (req, res) => {
         entityId: copy!.id,
         after: { revisedFrom: id, version: copy!.version },
       },
+      req,
+    );
+    return copy!.id;
+  });
+  res.status(201).json(await getDetail(newId, canCost(req)));
+});
+
+/** A new draft quotation (its own number) with the same ports, prices, conditions and terms. */
+quotationsRouter.post('/:id/duplicate', write, async (req, res) => {
+  const { id } = parse(idParam, req.params);
+  const newId = await db.transaction(async (tx) => {
+    const [q] = await tx
+      .select()
+      .from(quotations)
+      .where(and(eq(quotations.id, id), isNull(quotations.deletedAt)));
+    if (!q) throw notFound('Quotation');
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Phnom_Penh' }).format(
+      new Date(),
+    );
+    const year = today.slice(0, 4);
+    const quoteNo = `Q${year.slice(2)}-${String(await nextNumber(tx, `QUOTATION:${year}`)).padStart(3, '0')}`;
+    const { id: _i, createdAt: _c, updatedAt: _u, ...rest } = q;
+    const [copy] = await tx
+      .insert(quotations)
+      .values({
+        ...rest,
+        quoteNo,
+        version: 1,
+        previousVersionId: null,
+        quoteDate: today,
+        status: 'DRAFT',
+        createdById: req.auth!.userId,
+      })
+      .returning();
+    await copyContent(tx, id, copy!.id);
+    await logStatus(
+      tx,
+      copy!.id,
+      'DRAFT',
+      req,
+      `Duplicated from ${q.quoteNo}${q.version > 1 ? ` v${q.version}` : ''}`,
+    );
+    await audit(
+      tx,
+      { action: 'CREATE', entity: 'quotation', entityId: copy!.id, after: { duplicatedFrom: id } },
       req,
     );
     return copy!.id;

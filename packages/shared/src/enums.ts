@@ -95,7 +95,15 @@ export type StatementKind = (typeof STATEMENT_KINDS)[number];
 export const PAYMENT_METHODS = ['CASH', 'BANK_TRANSFER', 'CHEQUE'] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
-export const QUOTATION_STATUSES = ['DRAFT', 'SENT', 'ACCEPTED', 'SUPERSEDED'] as const;
+export const QUOTATION_STATUSES = [
+  'DRAFT',
+  'PENDING_APPROVAL',
+  'SENT',
+  'ACCEPTED',
+  'REJECTED',
+  'EXPIRED',
+  'SUPERSEDED',
+] as const;
 export type QuotationStatus = (typeof QUOTATION_STATUSES)[number];
 
 export const DOCUMENT_CATEGORIES = [

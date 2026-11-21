@@ -41,9 +41,13 @@ export async function quotationsToEnglish(db: DbOrTx): Promise<{
 
     // Rate rows.
     for (const l of await tx.select().from(quotationLines)) {
-      if (!hasCjk(JSON.stringify(l.cells))) continue;
+      const { descZh: _zh, ...rest } = l.cells;
+      if (!hasCjk(JSON.stringify(rest))) continue;
       await tx.insert(quotationTextBackup).values({ kind: 'line', ref: l.id, data: l });
-      const cells = Object.fromEntries(Object.entries(l.cells).map(([k, v]) => [k, toEnglish(v)]));
+      // descZh is the row's Chinese name on purpose (quotation setup), kept as is.
+      const cells = Object.fromEntries(
+        Object.entries(l.cells).map(([k, v]) => [k, k === 'descZh' ? v : toEnglish(v)]),
+      );
       await tx.update(quotationLines).set({ cells }).where(eq(quotationLines.id, l.id));
       out.lines++;
     }

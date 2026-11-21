@@ -139,6 +139,21 @@ const QuotationEditorPage = lazy(() =>
     default: m.QuotationEditorPage,
   })),
 );
+const QuotationWizardPage = lazy(() =>
+  import('./pages/quotations/QuotationWizardPage').then((m) => ({
+    default: m.QuotationWizardPage,
+  })),
+);
+const QuotationDetailPage = lazy(() =>
+  import('./pages/quotations/QuotationDetailPage').then((m) => ({
+    default: m.QuotationDetailPage,
+  })),
+);
+const QuotationSetupPage = lazy(() =>
+  import('./pages/quotations/QuotationSetupPage').then((m) => ({
+    default: m.QuotationSetupPage,
+  })),
+);
 const QuotationClientPage = lazy(() =>
   import('./pages/quotations/QuotationClientPage').then((m) => ({
     default: m.QuotationClientPage,
@@ -552,7 +567,20 @@ export const router = createBrowserRouter([
         path: 'quotations/client/:clientId',
         element: guard('quotations:read', <QuotationClientPage />),
       },
-      { path: 'quotations/:id', element: guard('quotations:read', <QuotationEditorPage />) },
+      { path: 'quotations/new', element: guard('quotations:write', <QuotationWizardPage />) },
+      {
+        path: 'quotations/setup',
+        element: <Navigate to="/quotations/setup/services" replace />,
+      },
+      {
+        path: 'quotations/setup/:tab',
+        element: guard('quotations:read', <QuotationSetupPage />),
+      },
+      { path: 'quotations/:id', element: guard('quotations:read', <QuotationDetailPage />) },
+      {
+        path: 'quotations/:id/edit',
+        element: guard('quotations:write', <QuotationEditorPage />),
+      },
       { path: 'operations', element: guard('shipments:read', <OperationsPage />) },
       { path: 'staff', element: <Navigate to="/staff/members" replace /> },
       { path: 'staff/:tab', element: guard('staff:read', <StaffPage />) },

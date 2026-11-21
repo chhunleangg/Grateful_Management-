@@ -25,7 +25,10 @@ export function QuotationClientPage() {
   const client = lookups.data?.clients.find((x) => x.id === clientId);
   const rows = list.data?.data ?? [];
   const write = can('quotations:write');
-  const byTemplate = new Map<string, QuotationRow>(rows.map((r) => [r.templateKey, r]));
+  // Each port's latest rate quotation (one of several ports counts for each); estimates aren't rates.
+  const byTemplate = new Map<string, QuotationRow>();
+  for (const r of rows.filter((x) => x.kind === 'RATE_SHEET'))
+    for (const k of r.sectionKeys) if (!byTemplate.has(k)) byTemplate.set(k, r);
   const all = templates.data ?? [];
   // The port shown: ?port=…, else the first one quoted.
   const port =
@@ -105,6 +108,14 @@ export function QuotationClientPage() {
 
       {list.isLoading || templates.isLoading ? (
         <div className={c.note}>Loading…</div>
+      ) : current && current.sectionKeys.length > 1 ? (
+        <div className={c.panel}>
+          <p className={c.hint}>
+            <b>{serviceName(template?.label ?? port)}</b> is quoted in {current.quoteNo}
+            {current.version > 1 ? ` v${current.version}` : ''}, with {current.laneCodes.join(', ')}
+            . <Link to={`/quotations/${current.id}`}>Open the quotation</Link>
+          </p>
+        </div>
       ) : current ? (
         <PortQuotation
           key={current.id}

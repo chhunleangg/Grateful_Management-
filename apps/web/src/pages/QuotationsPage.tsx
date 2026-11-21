@@ -18,8 +18,11 @@ export const QUOTE_STATUS: Record<
   { tone: 'pending' | 'progress' | 'completed' | 'exception'; label: string }
 > = {
   DRAFT: { tone: 'pending', label: 'Draft' },
+  PENDING_APPROVAL: { tone: 'pending', label: 'Pending approval' },
   SENT: { tone: 'progress', label: 'Sent' },
-  ACCEPTED: { tone: 'completed', label: 'Accepted' },
+  ACCEPTED: { tone: 'completed', label: 'Client approved' },
+  REJECTED: { tone: 'exception', label: 'Client rejected' },
+  EXPIRED: { tone: 'exception', label: 'Expired' },
   SUPERSEDED: { tone: 'exception', label: 'Superseded' },
 };
 
@@ -118,6 +121,13 @@ export function QuotationsPage() {
               />{' '}
               Show old versions
             </label>
+            <Link
+              to="/quotations/setup/services"
+              className="filter-btn"
+              title="Services, charges and rates new quotations are made from"
+            >
+              Setup
+            </Link>
             {can('quotations:write') && (
               <>
                 <button type="button" className="filter-btn" onClick={() => setImportOpen(true)}>
@@ -244,7 +254,7 @@ function QuotationsByClient({
                     </span>
                     <span className={g.bar} aria-hidden="true">
                       {services.map((sv) => {
-                        const hit = qs.find((q) => q.templateKey === sv.key);
+                        const hit = qs.find((q) => q.sectionKeys.includes(sv.key));
                         return (
                           <span
                             key={sv.key}
@@ -359,12 +369,7 @@ function QuotationImportModal({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Modal
-      title="Import quotation workbook"
-      width={640}
-      onClose={onClose}
-      sub="Review the workbook before importing. Imported quotations are accepted and can prefill client bills; bill prices remain editable."
-    >
+    <Modal title="Import quotation workbook" width={640} onClose={onClose}>
       <ErrorBanner error={error ?? apply.error ?? lookups.error} />
       <div className="form-fields-grid" style={{ gridTemplateColumns: '1fr' }}>
         <div className="form-field-group">

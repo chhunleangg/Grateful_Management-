@@ -16,6 +16,8 @@ import type {
   PublicHoliday,
   QuotationDetail,
   QuotationRow,
+  QuotationRate,
+  QuotationService,
   QuotationTemplate,
   RoleInfo,
   SettingsBundle,
@@ -97,6 +99,19 @@ export const useQuotationTemplates = () =>
     queryKey: ['quotations', 'templates'],
     queryFn: () => api<QuotationTemplate[]>('/quotations/templates'),
     staleTime: Infinity,
+  });
+/** The service catalog shared by every port (Quotations → Manage services). */
+export const useQuotationServices = () =>
+  useQuery({
+    queryKey: ['quotations', 'services'],
+    queryFn: () => api<QuotationService[]>('/quotations/services'),
+  });
+/** Setup › Rates: one port's prices (every port without a key). */
+export const useQuotationRates = (templateKey?: string) =>
+  useQuery({
+    queryKey: ['quotations', 'rates', templateKey ?? 'all'],
+    queryFn: () =>
+      api<QuotationRate[]>('/quotations/rates', { query: templateKey ? { templateKey } : {} }),
   });
 export const useQuotations = (q: Query) =>
   useQuery({

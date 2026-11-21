@@ -139,3 +139,17 @@ export function parseChargeLines(notes: string | null | undefined): QuotationExt
     .map(parseChargeLine)
     .filter((c): c is QuotationExtraCharge => !!c);
 }
+
+/** The quotation's fixed wording, as on "GS Quotation – Create Quotation preview". */
+export const QUOTE_WORDING = {
+  intro:
+    'Thank you for considering Grateful Solutions. With reference to the above subject, we are pleased to offer our rates as follows:',
+  subjectTo: 'The above rates are subject to the following',
+  extraCharge:
+    'Any extra charge during the validity period will be notified by email or official letter.',
+  thanks: 'Thank you for your valued support to our service so far.',
+  /** New quotations: 30 days' credit, 0.40% a day late penalty. */
+  defaultPaymentTermDays: 30,
+  defaultLatePenaltyPctPerDay: '0.40',
+  defaultVatRate: 0.1,
+} as const;

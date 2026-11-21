@@ -3,12 +3,22 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { BackLink, backRow } from '../../components/BackLink';
 import {
   parseChargeLines,
+  QUOTE_WORDING,
   quotationInputSchema,
+  rateSheetCells,
+  ratesForClient,
+  toEnglish,
   type QuotationDetail,
   type QuotationTemplate,
 } from '@gs/shared';
 import { useAuth } from '../../auth/AuthProvider';
-import { useApiMutation, useQuotation, useQuotationTemplates } from '../../features/admin';
+import {
+  useApiMutation,
+  useQuotation,
+  useQuotationRates,
+  useQuotationServices,
+  useQuotationTemplates,
+} from '../../features/admin';
 import { useLookups } from '../../features/hooks';
 import { ErrorBanner, ui } from '../../components/ui';
 import { NumberInput } from '../../components/NumberInput';
@@ -20,6 +30,7 @@ import { PrintLink } from '../../components/PrintLink';
 import { icons } from '../../layout/icons';
 import s from '../creditnoted/CreditNotedEditor.module.css';
 import q from './QuotationEditor.module.css';
+import { confirmDialog } from '../../components/Dialog';
 
 type Row = Record<string, string>;
 /** An extra charge as edited: amount as typed (blank = no fixed price). */
@@ -70,7 +81,12 @@ const PER = [
 ];
 const rowsFrom = (t: QuotationTemplate): Row[] =>
   t.defaultRows.map((r) => Object.fromEntries(t.columns.map((c, i) => [c.key, r[i] ?? ''])));
-
+/** "Trucking fee 拖車費" → "TRUCKING FEE": to match a service with a port's standard row. */
+const serviceKey = (v: string | undefined) =>
+  toEnglish(v ?? '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, ' ')
+    .trim();
 /** Rates-table column widths by type; the remark column takes what is left. */
 const COL_WIDTH: Record<QuotationTemplate['columns'][number]['type'], string | number | undefined> =
   { wide: '26%', text: 96, num: 120, remark: undefined };
@@ -124,6 +140,8 @@ export function Editor({
   const navigate = useNavigate();
   const toast = useToast();
   const lookups = useLookups();
+  const catalog = useQuotationServices();
+  const portRates = useQuotationRates();
   const [params] = useSearchParams();
   const canCost = can('quotations:cost');
   const presetClient = presetClientId ?? params.get('clientId');
@@ -140,10 +158,16 @@ export function Editor({
     quoteDate:
       quote?.quoteDate ??
       new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Phnom_Penh' }).format(new Date()),
-    paymentTermDays: quote?.paymentTermDays?.toString() ?? '7',
-    latePenaltyPctPerDay: quote?.latePenaltyPctPerDay
-      ? String(Number(quote.latePenaltyPctPerDay))
-      : '',
+    // New quotations start on the standard terms (30 days, 0.40% a day late).
+    paymentTermDays: quote
+      ? (quote.paymentTermDays?.toString() ?? '')
+      : String(QUOTE_WORDING.defaultPaymentTermDays),
+    latePenaltyPctPerDay: quote
+      ? quote.latePenaltyPctPerDay
+        ? String(Number(quote.latePenaltyPctPerDay))
+        : ''
+      : QUOTE_WORDING.defaultLatePenaltyPctPerDay,
+    validFrom: quote?.validFrom ?? '',
     // Free-text conditions only; the priced items are the extra charges.
     notes: quote?.notes ?? '',
   });
@@ -171,6 +195,15 @@ export function Editor({
 
   const body = () => ({
     templateKey,
+    // What this editor doesn't show (subject, validity, conditions) stays as it was.
+    ...(quote
+      ? {
+          subject: quote.subject,
+          untilFurtherNotice: quote.untilFurtherNotice,
+          validTo: quote.validTo,
+          ...(quote.terms ? { terms: quote.terms } : {}),
+        }
+      : {}),
     ...head,
     clientId: head.clientId || null,
     paymentTermDays: head.paymentTermDays || null,
@@ -232,14 +265,14 @@ export function Editor({
     if (onSaved) onSaved(saved);
     else if (!quote) navigate(`/quotations/${saved.id}`, { replace: true });
   };
-  const changeTemplate = (key: string) => {
+  const changeTemplate = async (key: string) => {
     const t = templates.find((x) => x.key === key);
     if (!t) return;
     if (
       rows.some((r) => Object.values(r).some(Boolean)) &&
-      !window.confirm(
+      !(await confirmDialog(
         'Switch service? The rows will be replaced with that service’s standard rates.',
-      )
+      ))
     )
       return;
     setTemplateKey(key);
@@ -252,6 +285,46 @@ export function Editor({
     setHead((h) => ({ ...h, clientId: id, toName: c && !h.toName ? c.name : h.toName }));
   };
   const cols = useMemo(() => template?.columns ?? [], [template]);
+  const descKey = cols.find((c) => c.type === 'wide')?.key ?? 'desc';
+  /** This port's rates (Setup › Rates) for this client: each one a row to tick. */
+  const offered = useMemo(() => {
+    if (!template) return [];
+    const codeOf = (id: string | null) => lookups.data?.clients.find((c) => c.id === id)?.code;
+    return ratesForClient(
+      (portRates.data ?? []).filter((r) => r.templateKey === template.key),
+      head.clientId || null,
+    ).flatMap((r) => {
+      const ch = catalog.data?.find((c) => c.id === r.chargeId);
+      if (!ch) return [];
+      const cells: Record<string, string> = {
+        ...rateSheetCells(template.columns, r, ch, codeOf(r.clientId)),
+        descZh: ch.nameZh ?? '',
+        no: r.label,
+      };
+      return [{ id: r.id, name: cells[descKey] ?? ch.name, remark: r.remark ?? ch.remark, cells }];
+    });
+  }, [portRates.data, catalog.data, template, head.clientId, lookups.data, descKey]);
+  const catalogKeys = useMemo(
+    () =>
+      new Set([
+        ...(catalog.data ?? []).map((sv) => serviceKey(sv.name)),
+        ...offered.map((o) => serviceKey(o.name)),
+      ]),
+    [catalog.data, offered],
+  );
+  const rowOf = (name: string) =>
+    rows.findIndex((r) => serviceKey(r[descKey]) === serviceKey(name));
+  /** Ticked: the charge joins at this port's rate; unticked: its row goes. */
+  const toggleService = (o: (typeof offered)[number]) => {
+    const at = rowOf(o.name);
+    if (at >= 0) {
+      setRows(rows.filter((_, j) => j !== at));
+      setCosts(rows.map((_, j) => costs[j] ?? {}).filter((_, j) => j !== at));
+    } else {
+      setRows([...rows, { ...o.cells }]);
+      setCosts([...rows.map((_, j) => costs[j] ?? {}), {}]);
+    }
+  };
   /** Back to the client's quotations page, or the list for a prospect. */
   const backTo = head.clientId ? `/quotations/client/${head.clientId}` : '/quotations';
   const err = save.error ?? status.error ?? revise.error ?? del.error ?? saveCosts.error;
@@ -301,10 +374,10 @@ export function Editor({
                 type="button"
                 className={s.headDelete}
                 disabled={del.isPending}
-                onClick={() =>
-                  window.confirm(
+                onClick={async () =>
+                  (await confirmDialog(
                     `Delete ${quote.quoteNo}${quote.version > 1 ? ` v${quote.version}` : ''}? Bills already made keep their prices.`,
-                  ) &&
+                  )) &&
                   void del
                     .mutateAsync(undefined)
                     .then(() => (onDeleted ? onDeleted() : navigate(backTo)))
@@ -332,7 +405,7 @@ export function Editor({
                     void revise.mutateAsync(undefined).then((v) => {
                       toast(`Version ${v.version} created.`);
                       if (onSaved) onSaved(v);
-                      else navigate(`/quotations/${v.id}`);
+                      else navigate(`/quotations/${v.id}/edit`);
                     })
                   }
                 >
@@ -395,7 +468,6 @@ export function Editor({
                 <div className={q.sectionHead}>
                   <div>
                     <h4>Quotation details</h4>
-                    <p>The service, who it is for, and its payment terms.</p>
                   </div>
                 </div>
               )}
@@ -464,43 +536,22 @@ export function Editor({
                     onChange={(e) => setHead({ ...head, quoteDate: e.target.value })}
                   />
                 </div>
-                <div className={q.field}>
-                  <label htmlFor="qt-paymentTermDays">Payment term</label>
-                  <div className={q.suffix}>
-                    <NumberInput
-                      id="qt-paymentTermDays"
-                      decimals={0}
-                      className="form-field-box"
-                      value={head.paymentTermDays}
-                      onChange={(e) => setHead({ ...head, paymentTermDays: e.target.value })}
-                    />
-                    <span>days</span>
-                  </div>
-                </div>
-                <div className={q.field}>
-                  <label htmlFor="qt-latePenaltyPctPerDay">Late penalty</label>
-                  <div className={q.suffix}>
-                    <NumberInput
-                      id="qt-latePenaltyPctPerDay"
-                      decimals={3}
-                      className="form-field-box"
-                      value={head.latePenaltyPctPerDay}
-                      onChange={(e) => setHead({ ...head, latePenaltyPctPerDay: e.target.value })}
-                    />
-                    <span>% / day</span>
-                  </div>
-                </div>
               </fieldset>
             </div>
 
             <div className={q.section}>
               <div className={q.sectionHead}>
                 <div>
-                  <h4>{template?.docTitle ?? 'Rates'}</h4>
-                  <p>
-                    Type numbers or text such as “As per receipt”.
-                    {canCost && ' Under each price: our cost, and the margin.'}
-                  </p>
+                  <h4>{template?.label ?? 'Rates'}</h4>
+                  {template && (
+                    <p>
+                      <b>{template.docTitle}</b> ·{' '}
+                      {template.mode === 'AIR'
+                        ? 'Air: priced by weight break.'
+                        : "Sea & land: priced per 20' / 40' / LCL."}{' '}
+                      Tick the services to quote; each starts at this port's standard rate.
+                    </p>
+                  )}
                 </div>
                 <span className={q.count}>
                   {rows.length} {rows.length === 1 ? 'row' : 'rows'}
@@ -532,7 +583,12 @@ export function Editor({
                         <td className={q.no}>{i + 1}</td>
                         {cols.map((c) => (
                           <td key={c.key} className={c.type === 'num' ? q.num : undefined}>
-                            {c.type === 'remark' || c.type === 'wide' ? (
+                            {c.type === 'wide' && catalogKeys.has(serviceKey(r[c.key])) ? (
+                              // A charge of Setup › Charges: named there, only priced here.
+                              <div className={q.serviceName} title="Named in Setup › Charges">
+                                {r[c.key]}
+                              </div>
+                            ) : c.type === 'remark' || c.type === 'wide' ? (
                               <textarea
                                 className="form-field-box"
                                 rows={1}
@@ -587,30 +643,58 @@ export function Editor({
                 </table>
               </div>
               {editable && (
-                <button
-                  type="button"
-                  className={q.addRow}
-                  onClick={() => (
-                    setRows([
-                      ...rows,
-                      Object.fromEntries(cols.map((c) => [c.key, c.key === 'ccy' ? 'USD' : ''])),
-                    ]),
-                    setCosts([...rows.map((_, j) => costs[j] ?? {}), {}])
+                <div className={q.servicePicker}>
+                  <div className={q.servicePickerHead}>
+                    <span>
+                      Services for this port
+                      {template?.mode === 'AIR'
+                        ? ' · air, by weight break'
+                        : " · per 20' / 40' / LCL"}
+                    </span>
+                    <Link
+                      className={q.manageServices}
+                      to={`/quotations/setup/rates${template ? `?lane=${template.key}` : ''}`}
+                    >
+                      Setup › Rates
+                    </Link>
+                  </div>
+                  {catalog.isLoading || portRates.isLoading ? (
+                    <div className={q.serviceNote}>Loading services…</div>
+                  ) : offered.length === 0 ? (
+                    <div className={q.serviceNote}>
+                      No rates for this port yet: add them in Setup › Rates.
+                    </div>
+                  ) : (
+                    <div className={q.serviceChips}>
+                      {offered.map((sv) => {
+                        const on = rowOf(sv.name) >= 0;
+                        return (
+                          <label
+                            key={sv.id}
+                            className={q.serviceChip}
+                            data-on={on || undefined}
+                            title={sv.remark ?? undefined}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={on}
+                              onChange={() => toggleService(sv)}
+                            />
+                            {sv.name}
+                          </label>
+                        );
+                      })}
+                    </div>
                   )}
-                >
-                  + Add row
-                </button>
+                </div>
               )}
             </div>
 
             <div className={q.section}>
               <div className={q.sectionHead}>
                 <div>
-                  <h4>Extra charges</h4>
-                  <p>
-                    Charged only when they apply (Red signal, Document fee…). Bills and record
-                    summaries pick them by name with their price.
-                  </p>
+                  <h4>{QUOTE_WORDING.subjectTo}</h4>
+                  <p>Extra charges, numbered on the quotation (1 - …).</p>
                 </div>
                 <span className={q.count}>
                   {extras.length} {extras.length === 1 ? 'charge' : 'charges'}
@@ -747,6 +831,54 @@ export function Editor({
                   />
                 </details>
               )}
+            </div>
+
+            {/* Terms, worded as on the printed quotation. */}
+            <div className={q.section}>
+              <div className={q.sectionHead}>
+                <div>
+                  <h4>Terms</h4>
+                </div>
+              </div>
+              <fieldset disabled={!editable} className={`${q.fieldset} ${q.terms}`}>
+                <p>
+                  Payment credit term{' '}
+                  <NumberInput
+                    id="qt-paymentTermDays"
+                    decimals={0}
+                    className={`form-field-box ${q.termInput}`}
+                    value={head.paymentTermDays}
+                    onChange={(e) => setHead({ ...head, paymentTermDays: e.target.value })}
+                    aria-label="Payment term (days)"
+                  />{' '}
+                  days after invoice issue date. Any late payment will be subject to a penalty of{' '}
+                  <NumberInput
+                    id="qt-latePenaltyPctPerDay"
+                    decimals={3}
+                    className={`form-field-box ${q.termInput}`}
+                    value={head.latePenaltyPctPerDay}
+                    onChange={(e) => setHead({ ...head, latePenaltyPctPerDay: e.target.value })}
+                    aria-label="Late penalty (% per day)"
+                  />
+                  % on total due amount per day.
+                </p>
+                <p>
+                  This quotation is valid from clearance date{' '}
+                  <input
+                    id="qt-validFrom"
+                    type="date"
+                    className={`form-field-box ${q.termDate}`}
+                    value={head.validFrom}
+                    onChange={(e) => setHead({ ...head, validFrom: e.target.value })}
+                    aria-label="Valid from"
+                  />{' '}
+                  until further notice.
+                  {!head.validFrom && (
+                    <span className={q.termHint}> (blank: from the quotation date)</span>
+                  )}
+                </p>
+                <p>{QUOTE_WORDING.extraCharge}</p>
+              </fieldset>
             </div>
           </div>
         </fieldset>

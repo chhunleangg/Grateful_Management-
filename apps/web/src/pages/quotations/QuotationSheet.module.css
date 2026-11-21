@@ -1,0 +1,252 @@
+/* The quotation document (as "GS Quotation – Create Quotation preview"): paper, in any theme. */
+.sheet {
+  --ink: #1c2a31;
+  --ink-soft: #55666e;
+  --slate: #3b5563;
+  --teal: #1f8faa;
+  --teal-wash: #e6f3f6;
+  --line: #d9e1e4;
+  position: relative;
+  max-width: 210mm;
+  margin: 0 auto;
+  padding: 12mm 13mm 14mm;
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+  font-family: 'Public Sans', 'Segoe UI', system-ui, sans-serif;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.sheet [lang='zh'] {
+  font-family: 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
+  font-size: 0.92em;
+  color: var(--ink-soft);
+}
+.stamp {
+  position: absolute;
+  top: 40%;
+  left: 50%;
+  transform: translate(-50%, -50%) rotate(-24deg);
+  font-size: 92px;
+  font-weight: 700;
+  letter-spacing: 8px;
+  color: rgba(180, 35, 24, 0.1);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  padding-bottom: 12px;
+  border-bottom: 2px solid var(--slate);
+}
+.logo {
+  max-height: 56px;
+  max-width: 55%;
+}
+.id {
+  text-align: right;
+}
+.id h2 {
+  margin: 0 0 4px;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--slate);
+}
+.id dl {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 2px 10px;
+  margin: 0;
+  font-size: 12px;
+}
+.id dt {
+  color: var(--ink-soft);
+}
+.id dd {
+  margin: 0;
+  font-weight: 600;
+}
+.parties {
+  width: 100%;
+  margin: 14px 0 10px;
+  border-collapse: collapse;
+}
+.parties th {
+  width: 72px;
+  padding: 3px 0;
+  text-align: left;
+  font-weight: 600;
+  color: var(--ink-soft);
+  vertical-align: top;
+}
+.parties td {
+  padding: 3px 0;
+}
+.intro {
+  margin: 0 0 14px;
+}
+.section h3,
+.termsHead {
+  margin: 16px 0 6px;
+  padding: 5px 10px;
+  border-left: 4px solid var(--teal);
+  background: var(--teal-wash);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--slate);
+}
+.scroll {
+  overflow-x: auto;
+}
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+.table th {
+  padding: 6px;
+  border: 1px solid var(--slate);
+  background: var(--slate);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-align: left;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.table td {
+  padding: 5px 6px;
+  border: 1px solid var(--line);
+  vertical-align: top;
+}
+.table tbody tr:nth-child(even) {
+  background: #fbfdfd;
+}
+.num {
+  text-align: right !important;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.remark,
+.other {
+  font-size: 10.5px;
+  color: var(--ink-soft);
+}
+.other span {
+  display: block;
+}
+.pass td {
+  color: var(--ink-soft);
+}
+.tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #fdf3e2;
+  color: #9a5f0c;
+  font-size: 10px;
+}
+.sub {
+  display: block;
+  font-size: 10.5px;
+  color: var(--ink-soft);
+}
+.totals {
+  width: 60%;
+  margin: 12px 0 0 auto;
+  border-collapse: collapse;
+}
+.totals th {
+  padding: 4px 8px;
+  text-align: right;
+  font-weight: 500;
+  color: var(--ink-soft);
+}
+.totals td {
+  padding: 4px 8px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.grand th,
+.grand td {
+  border-top: 2px solid var(--slate);
+  font-weight: 700;
+  color: var(--ink);
+}
+.terms {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 11.5px;
+}
+.terms li {
+  margin: 2px 0;
+}
+.foot {
+  margin-top: 16px;
+  font-size: 11.5px;
+}
+.foot p {
+  margin: 0 0 6px;
+}
+.notes {
+  white-space: pre-wrap;
+}
+.signoff {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  margin-top: 22px;
+  break-inside: avoid;
+}
+.sign {
+  line-height: 1.7;
+}
+.seal {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 96px;
+  height: 96px;
+  border: 2px dashed #9db8b0;
+  border-radius: 50%;
+  font-size: 8.5px;
+  line-height: 1.4;
+  letter-spacing: 0.05em;
+  text-align: center;
+  color: #9db8b0;
+}
+
+@media (max-width: 700px) {
+  .sheet {
+    padding: 18px 14px;
+  }
+  .head {
+    flex-direction: column;
+  }
+  .id {
+    text-align: left;
+  }
+  .totals {
+    width: 100%;
+  }
+}
+@media print {
+  .sheet {
+    max-width: none;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+  }
+  .scroll {
+    overflow: visible;
+  }
+}

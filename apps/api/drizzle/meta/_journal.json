@@ -540,6 +540,27 @@
       "when": 1795196158821,
       "tag": "0076_drivers_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1795232668188,
+      "tag": "0077_quotation_services",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1795233621512,
+      "tag": "0078_quotation_valid_from",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1795234227058,
+      "tag": "0079_quotation_setup",
+      "breakpoints": true
     }
   ]
 }

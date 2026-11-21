@@ -39,6 +39,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readMasterList } from '../../lib/masterList';
 import { recomputeShipmentStatuses } from '../shipmentStatus';
+import { ensureQuotationSetup } from '../quotationServices';
 import quotationTemplates from './data/quotation-templates.json' with { type: 'json' };
 
 const YEAR = 2026;
@@ -862,6 +863,8 @@ async function main() {
 }
 
 main()
+  // The quotation service catalog, from the ports' standard rows (a snapshot may predate it).
+  .then(() => ensureQuotationSetup(db))
   .then(() => pool.end())
   .catch(async (err) => {
     console.error(err);

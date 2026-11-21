@@ -6,6 +6,7 @@ import { ROLE_CODES, ROLE_DEFAULT_PERMISSIONS, ROLE_LABEL } from '@gs/shared';
 import { db, pool } from './client';
 import { roles } from './schema';
 import { quotationsToEnglish } from './quotationEnglish';
+import { ensureQuotationSetup } from './quotationServices';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // Works from src/db (tsx) and from dist (bundled): look for the drizzle folder upwards.
@@ -55,6 +56,13 @@ async function main() {
     // eslint-disable-next-line no-console
     console.log(
       `✔ Quotations in English: ${q.templates} service(s), ${q.lines} rate row(s), ${q.quotes} quotation(s), ${q.charges} extra charge(s)`,
+    );
+  // Quotation setup (charges, services, rates) from the old port tables, where still empty.
+  const setup = await ensureQuotationSetup(db);
+  if (setup.charges || setup.lanes || setup.rates)
+    // eslint-disable-next-line no-console
+    console.log(
+      `✔ Quotation setup: ${setup.charges} charge(s), ${setup.lanes} service(s), ${setup.rates} rate(s)`,
     );
   await pool.end();
 }
