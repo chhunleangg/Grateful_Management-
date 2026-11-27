@@ -141,6 +141,8 @@ export const RIEL = '#,##0';
 export const DATE_UPPER = 'dd\\-mmm\\-yyyy';
 export const num = (v: string | number | null | undefined) => Number(v ?? 0) || 0;
 const h = (d: BillingDoc, k: string) => d.header[k] ?? '';
+/** HBL by sea; by air HAWB, or MAWB when the shipment has no HAWB. */
+const waybill = (d: BillingDoc) => h(d, 'hblLabel') || (h(d, 'transportMode') === 'AIR' ? 'HAWB' : 'HBL');
 /**
  * Container no. and size, in capitals as on the sheet: TCNU5209621 / 40HQ. LCL alone for LCL;
  * the number alone for CY (its size goes in VOLUME).
@@ -495,7 +497,7 @@ function taxOrDisbursement(
     ],
     `SHIPPER: ${h(d, 'shipper')}`,
     `CONSIGNEE: ${h(d, 'consignee')}`,
-    `HBL: ${h(d, 'hbl')}`,
+    `${waybill(d)}: ${h(d, 'hbl')}`,
     `QUANTITY: ${pkgs(d)}`,
   ];
   const right: (Part[] | string)[] = [
@@ -723,7 +725,7 @@ function debitNote(ws: Worksheet, d: BillingDoc): string {
       ? [
           `SHIPPER: ${h(d, 'shipper')}`,
           `CONSIGNEE: ${h(d, 'consignee')}`,
-          `HBL: ${h(d, 'hbl')}`,
+          `${waybill(d)}: ${h(d, 'hbl')}`,
           `QUANTITY: ${pkgs(d)}`,
         ]
       : [`CHARGE: ${h(d, 'reference')}`]),

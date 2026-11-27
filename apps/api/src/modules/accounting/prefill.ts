@@ -66,6 +66,7 @@ interface Ctx {
   shipper: string | null;
   consignee: string | null;
   hbl: string | null;
+  hblLabel: string;
   quantity: string | null;
   quantityUnit: string | null;
   containers: string | null;
@@ -100,6 +101,21 @@ type QuotationColumn = { key: string; label: string; type: string };
 
 const n = (v: string | null | undefined) =>
   v === null || v === undefined ? '' : String(Number(v));
+
+/**
+ * The waybill a bill prints for shipment `s`. By sea: the HBL. By air: the HAWB (hbl_no), or the
+ * MAWB (booking_no) when the shipment has no HAWB. Kept in step with sync_draft_bills_waybill()
+ * (migration 0083), which updates draft bills when the plan changes.
+ */
+export const billWaybill = () =>
+  sql`(CASE WHEN s.transport_mode = 'AIR'
+            THEN coalesce(nullif(trim(s.hbl_no), ''), nullif(trim(s.booking_no), ''))
+            ELSE s.hbl_no END)`;
+/** What billWaybill() holds: HBL, HAWB or MAWB, printed before it on the bill. */
+export const billWaybillLabel = () =>
+  sql`(CASE WHEN s.transport_mode <> 'AIR' OR s.transport_mode IS NULL THEN 'HBL'
+            WHEN nullif(trim(s.hbl_no), '') IS NULL AND nullif(trim(s.booking_no), '') IS NOT NULL THEN 'MAWB'
+            ELSE 'HAWB' END)`;
 
 function quoteTemplateKey(c: QuoteContext): string {
   if (c.transportMode === 'AIR') return c.direction === 'IMPORT' ? 'import_air' : 'export_air';
@@ -341,9 +357,10 @@ export async function prefill(
            d.declare_no AS "declareNo", s.reference AS "shipmentReference", s.direction, s.transport_mode AS "transportMode", s.load_type AS "loadType", s.flight_no AS "flightNo", s.forwarder_id AS "forwarderId",
            coalesce(d.port_id, s.clearance_port_id) AS "portId", p.short_name AS "portName", p.kind AS "portKind", oc.name AS "originName", dc.name AS "destinationName",
            c.name AS "clientName", c.legal_name AS "legalName", c.legal_name_km AS "legalNameKm", c.address, c.vattin,
-           s.shipper_name AS shipper, cn.name AS consignee, s.hbl_no AS hbl, s.quantity::text AS quantity, s.quantity_unit AS "quantityUnit",
-           (SELECT string_agg(container_no, ', ' ORDER BY sort_order) FROM containers WHERE shipment_id = s.id) AS containers,
-           (SELECT size::text FROM containers WHERE shipment_id = s.id ORDER BY sort_order LIMIT 1) AS "containerSize",
+           s.shipper_name AS shipper, cn.name AS consignee, ${billWaybill()} AS hbl, ${billWaybillLabel()} AS "hblLabel", s.quantity::text AS quantity, s.quantity_unit AS "quantityUnit",
+           -- LCL: no container of its own, the bill prints LCL.
+           CASE WHEN s.load_type = 'LCL' THEN 'LCL' ELSE (SELECT string_agg(container_no, ', ' ORDER BY sort_order) FROM containers WHERE shipment_id = s.id) END AS containers,
+           CASE WHEN s.load_type <> 'LCL' THEN (SELECT size::text FROM containers WHERE shipment_id = s.id ORDER BY sort_order LIMIT 1) END AS "containerSize",
            ${shipmentCbm()}::text AS cbm,
            ${shipmentGw()}::text AS gw,
            coalesce((SELECT sum(l.ctns) FROM cargo_invoice_lines l JOIN cargo_invoices ci ON ci.id = l.invoice_id WHERE ci.shipment_id = s.id), 0)::text AS ctns
@@ -384,9 +401,20 @@ export async function prefill(
     shipper: c.shipper,
     consignee: c.consignee,
     hbl: c.hbl ?? 'NON',
+    // Not a document field: the bill prints it before the waybill (HBL, HAWB or MAWB).
+    hblLabel: c.hblLabel,
     containerSize: c.containerSize,
-    pkgs: Number(c.ctns) ? n(c.ctns) : c.quantity ? n(c.quantity) : null,
-    pkgsUnit: Number(c.ctns) ? 'CTNS' : c.quantity ? c.quantityUnit : null,
+    // The Cargo quantity and unit typed on the shipping plan (82 PKGS, 22 ROLLS…), so the bill
+    // reads exactly what was entered. Only a plan with no quantity falls back to its lines' Pkgs.
+    // Draft bills keep following the plan afterwards (trigger in migration 0082).
+    pkgs: Number(c.quantity) ? n(c.quantity) : Number(c.ctns) ? n(c.ctns) : null,
+    pkgsUnit: Number(c.quantity)
+      ? (c.quantityUnit ?? (isImport ? 'PKGS' : 'CTNS'))
+      : Number(c.ctns)
+        ? isImport
+          ? 'PKGS'
+          : 'CTNS'
+        : null,
   };
   const customer = {
     customerNameEn: (c.legalName ?? c.clientName).toUpperCase(),
@@ -604,6 +632,7 @@ export async function creditNotePrefill(declarationId: string): Promise<Record<s
     portId: string | null;
     shipper: string;
     hbl: string | null;
+    hblLabel: string;
     quantity: string | null;
     quantityUnit: string | null;
     containers: string | null;
@@ -618,9 +647,10 @@ export async function creditNotePrefill(declarationId: string): Promise<Record<s
     SELECT a.id AS "recordId", s.client_id AS "clientId", d.declare_no AS "declareNo", to_char(d.declare_date, 'YYYY-MM-DD') AS "declareDate",
            s.direction, s.transport_mode AS "transportMode", s.load_type AS "loadType",
            coalesce(d.port_id, s.clearance_port_id) AS "portId", upper(coalesce(c.legal_name, c.name)) AS shipper,
-           s.hbl_no AS hbl, s.quantity::text AS quantity, s.quantity_unit AS "quantityUnit",
-           (SELECT string_agg(container_no, ', ' ORDER BY sort_order) FROM containers WHERE shipment_id = s.id) AS containers,
-           (SELECT size::text FROM containers WHERE shipment_id = s.id ORDER BY sort_order LIMIT 1) AS "containerSize",
+           ${billWaybill()} AS hbl, ${billWaybillLabel()} AS "hblLabel", s.quantity::text AS quantity, s.quantity_unit AS "quantityUnit",
+           -- LCL: no container of its own, the bill prints LCL.
+           CASE WHEN s.load_type = 'LCL' THEN 'LCL' ELSE (SELECT string_agg(container_no, ', ' ORDER BY sort_order) FROM containers WHERE shipment_id = s.id) END AS containers,
+           CASE WHEN s.load_type <> 'LCL' THEN (SELECT size::text FROM containers WHERE shipment_id = s.id ORDER BY sort_order LIMIT 1) END AS "containerSize",
            (SELECT count(*)::int FROM containers WHERE shipment_id = s.id) AS "containerCount",
            ${shipmentCbm()}::text AS cbm,
            ${shipmentGw()}::text AS gw,

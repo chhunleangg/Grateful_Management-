@@ -8,6 +8,7 @@ import {
   uniqueIndex,
   date,
   jsonb,
+  integer,
 } from 'drizzle-orm/pg-core';
 import type { ClientScopes } from '@gs/shared';
 import { sql } from 'drizzle-orm';
@@ -51,11 +52,19 @@ export const users = pgTable(
     /** Sections with their own client access, replacing client_ids there (see CLIENT_SCOPE_AREAS). */
     clientScopes: jsonb('client_scopes').$type<ClientScopes>().notNull().default({}),
     lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
+    /** The GSManagement user this account signs in as (GSManagement owns the password). */
+    gsmUserId: integer('gsm_user_id'),
+    /**
+     * Permissions from the user's GSManagement roles, refreshed at each sign-in and token
+     * refresh. Used instead of the role's own when sign-in goes through GSManagement.
+     */
+    gsmPermissions: text('gsm_permissions').array(),
     ...timestamps,
     ...softDelete,
   },
   (t) => [
     uniqueIndex('users_email_unique').on(sql`lower(${t.email})`),
+    uniqueIndex('users_gsm_user_id_unique').on(t.gsmUserId),
     index('users_role_idx').on(t.roleId),
   ],
 );
@@ -93,6 +102,12 @@ export const refreshTokens = pgTable(
     replacedById: uuid('replaced_by_id'),
     userAgent: text('user_agent'),
     ip: text('ip'),
+    /** The GSManagement session behind this one: its refresh token, encrypted (AES-256-GCM). */
+    gsmRefreshToken: text('gsm_refresh_token'),
+    /** The device id GSManagement bound that refresh token to (one per sign-in). */
+    gsmDeviceId: text('gsm_device_id'),
+    /** That session's current access token, encrypted: used to manage GSManagement users and roles as this user. */
+    gsmAccessToken: text('gsm_access_token'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

@@ -20,6 +20,8 @@ import p from './invoicePrint.module.css';
  */
 
 const h = (d: BillingDoc, k: string) => d.header[k] ?? '';
+/** HBL by sea; by air HAWB, or MAWB when the shipment has no HAWB. */
+const waybill = (d: BillingDoc) => h(d, 'hblLabel') || (h(d, 'transportMode') === 'AIR' ? 'HAWB' : 'HBL');
 
 /** An address may take two lines, but "PHNOM PENH" is never split between them. */
 const keepCity = (a: string) => a.replace(/PHNOM\s+PENH/gi, (m) => m.replace(/\s+/, '\u00a0'));
@@ -118,7 +120,7 @@ const shipRight = (d: BillingDoc): Pair[] => {
 const shipLeft = (d: BillingDoc): Pair[] => [
   ['SHIPPER', h(d, 'shipper')],
   ['CONSIGNEE', h(d, 'consignee')],
-  ['HBL', h(d, 'hbl')],
+  [waybill(d), h(d, 'hbl')],
   ['QUANTITY', pkgs(d)],
 ];
 
@@ -329,7 +331,7 @@ export function TaxOrDisbursement({ d, c, tax }: { d: BillingDoc; c: CompanyInfo
             </div>
             <div className={p.ship}>SHIPPER: {h(d, 'shipper')}</div>
             <div className={p.ship}>CONSIGNEE: {h(d, 'consignee')}</div>
-            <div className={p.ship}>HBL: {h(d, 'hbl')}</div>
+            <div className={p.ship}>{waybill(d)}: {h(d, 'hbl')}</div>
             <div className={p.ship}>QUANTITY: {pkgs(d)}</div>
           </div>
           <div className={p.metaRight}>
@@ -586,7 +588,7 @@ export function DebitNote({ d }: { d: BillingDoc; c?: CompanyInfo }) {
               <>
                 <div className={p.ship}>SHIPPER: {h(d, 'shipper')}</div>
                 <div className={p.ship}>CONSIGNEE: {h(d, 'consignee')}</div>
-                <div className={p.ship}>HBL: {h(d, 'hbl')}</div>
+                <div className={p.ship}>{waybill(d)}: {h(d, 'hbl')}</div>
                 <div className={p.ship}>QUANTITY: {pkgs(d)}</div>
               </>
             ) : (

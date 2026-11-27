@@ -103,16 +103,15 @@ const plain = (v: string | number | null | undefined) =>
  * printed sheet and the Excel export so both always show the same thing.
  */
 export function creditNoteHeader(d: BillingDoc, portName: string | undefined) {
-  const refLabel =
-    { BILL_NO: 'BL NO', HAWB_NO: 'HAWB NO' }[
-      h(d, 'refType') as 'BILL_NO'
-    ] ?? 'REF';
+  // By air the number is the HAWB, or the MAWB when the shipment has no HAWB.
+  const air = h(d, 'hblLabel') === 'MAWB' ? 'MAWB NO' : 'HAWB NO';
+  const refLabel = { BILL_NO: 'BL NO', HAWB_NO: air }[h(d, 'refType') as 'BILL_NO'] ?? 'REF';
   const left: [string, string][] = [
     ['BILL TO:', h(d, 'billTo')],
     ['ADDRESS:', h(d, 'address')],
     ['SHIPPER:', h(d, 'shipper')],
     ['PORT:', portName?.toUpperCase() ?? ''],
-    ['CTNR:', h(d, 'containerNo')],
+    ['CTNR:', h(d, 'loadType') === 'LCL' ? 'LCL' : h(d, 'containerNo')],
   ];
   const right: [string, string][] = [
     ['DECLARE NO:', h(d, 'declareNo')],
@@ -217,11 +216,17 @@ export function recordSummaryHeader(
     ['PORT:', (port ?? '').toUpperCase()],
     ['DEBIT NOTE NO:', h(d, 'dnNo')],
     ['QUANTITY:', h(d, 'quantityText')],
-    ['CTNR NO:', `${h(d, 'containerNo')}${size ? ` (${size.replace(/^(\d+)/, "$1' ")})` : ''}`],
+    [
+      'CTNR NO:',
+      // LCL has no container of its own: the summary prints LCL.
+      h(d, 'loadType') === 'LCL'
+        ? 'LCL'
+        : `${h(d, 'containerNo')}${size ? ` (${size.replace(/^(\d+)/, "$1' ")})` : ''}`,
+    ],
     [
       // Older summaries have no type: by air the number is the HAWB.
       (h(d, 'refType') || (h(d, 'transportMode') === 'AIR' ? 'HAWB_NO' : 'BILL_NO')) === 'HAWB_NO'
-        ? 'HAWB NO:'
+        ? `${h(d, 'hblLabel') === 'MAWB' ? 'MAWB' : 'HAWB'} NO:`
         : 'BL NO:',
       h(d, 'blNo'),
     ],

@@ -55,6 +55,23 @@ function readPrefs(): { expandAll: boolean; frozen: string[] } {
   }
 }
 
+/** The client last picked on a plans page, kept in this browser. Storage can be blocked: ignore it then. */
+const readSaved = (key: string) => {
+  try {
+    return localStorage.getItem(key) ?? '';
+  } catch {
+    return '';
+  }
+};
+const writeSaved = (key: string, value: string) => {
+  try {
+    if (value) localStorage.setItem(key, value);
+    else localStorage.removeItem(key);
+  } catch {
+    /* storage blocked: the filter still works for this visit */
+  }
+};
+
 export function ShippingPlansPage({ direction }: { direction: 'IMPORT' | 'EXPORT' }) {
   const { can } = useAuth();
   const navigate = useNavigate();
@@ -75,12 +92,17 @@ export function ShippingPlansPage({ direction }: { direction: 'IMPORT' | 'EXPORT
     !params.has('clientId') &&
     !params.get('status') &&
     !params.get('billing');
+  // A plain visit also brings back the client last picked here (kept per Import / Export).
+  const clientKey = `plans.client.${direction}`;
   useEffect(() => {
-    if (!autoMonth) return;
+    // Wait for the client list, so the saved client can be checked and set in the same step.
+    if (!autoMonth || !lookups.data) return;
     const next = new URLSearchParams(params);
     next.set('month', currentMonth());
+    const saved = readSaved(clientKey);
+    if (saved && lookups.data?.clients.some((c) => c.id === saved)) next.set('clientId', saved);
     setParams(next, { replace: true });
-  }, [autoMonth, params, setParams]);
+  }, [autoMonth, params, setParams, clientKey, lookups.data]);
 
   const filters = {
     clientId: params.getAll('clientId'),
@@ -237,6 +259,7 @@ export function ShippingPlansPage({ direction }: { direction: 'IMPORT' | 'EXPORT
     params.has('sort'),
   );
   const clearFilters = () => {
+    writeSaved(clientKey, '');
     const next = new URLSearchParams(params);
     ['q', 'month', 'clientId', 'direction', 'status', 'billing', 'page', 'f', 'sort'].forEach(
       (key) => next.delete(key),
@@ -266,7 +289,10 @@ export function ShippingPlansPage({ direction }: { direction: 'IMPORT' | 'EXPORT
             <select
               className={`${ui.input} ${s.clientFilter}`}
               value={filters.clientId.length === 1 ? filters.clientId[0] : ''}
-              onChange={(e) => setParam('clientId', e.target.value)}
+              onChange={(e) => {
+                writeSaved(clientKey, e.target.value);
+                setParam('clientId', e.target.value);
+              }}
               aria-label="Client"
             >
               <option value="">All clients</option>

@@ -1338,10 +1338,12 @@ export async function getDoc(type: BillingDocType, id: string): Promise<BillingD
         transportMode: string | null;
         loadType: string | null;
         flightNo: string | null;
+        hawb: string | null;
+        mawb: string | null;
       }>(
         db,
         sql`SELECT d.declare_no AS "declareNo", s.transport_mode AS "transportMode", s.load_type AS "loadType",
-                   s.flight_no AS "flightNo"
+                   s.flight_no AS "flightNo", nullif(trim(s.hbl_no), '') AS hawb, nullif(trim(s.booking_no), '') AS mawb
             FROM accounting_records a JOIN customs_declarations d ON d.id = a.declaration_id
             LEFT JOIN shipments s ON s.id = d.shipment_id WHERE a.id = ${doc.accountingRecordId as string}`,
       )
@@ -1372,6 +1374,17 @@ export async function getDoc(type: BillingDocType, id: string): Promise<BillingD
   if (!header.loadType && rec?.loadType) header.loadType = rec.loadType;
   // By air the CTNR NO line is the FLIGHT NO.
   if (!header.flightNo && rec?.flightNo) header.flightNo = rec.flightNo;
+  // The waybill's label: HBL by sea; by air HAWB, or MAWB when the bill carries the shipment's
+  // MAWB (a shipment with no HAWB).
+  if (!header.hblLabel) {
+    const air = (header.transportMode ?? rec?.transportMode) === 'AIR';
+    const no = (header.hbl ?? header.refNo ?? header.blNo ?? '').trim().toUpperCase();
+    header.hblLabel = !air
+      ? 'HBL'
+      : no && rec?.mawb && no === rec.mawb.toUpperCase() && no !== (rec.hawb ?? '').toUpperCase()
+        ? 'MAWB'
+        : 'HAWB';
+  }
   // Live from the Monthly Ledger, so a number the accountant corrects there shows here too.
   if (type === 'record-summaries' && doc.accountingRecordId)
     Object.assign(header, await ledgerNumbers(db, doc.accountingRecordId as string));

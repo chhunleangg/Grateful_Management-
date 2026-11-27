@@ -22,7 +22,7 @@ const customer: FieldDef[] = [
 const ship: FieldDef[] = [
   { name: 'shipper', label: 'Shipper', group: 'ship' },
   { name: 'consignee', label: 'Consignee', group: 'ship' },
-  { name: 'hbl', label: 'HBL', group: 'ship' },
+  { name: 'hbl', label: 'HBL / HAWB / MAWB', group: 'ship' },
   { name: 'pkgs', label: 'Quantity', placeholder: 'e.g. 978', half: true, group: 'ship' },
   { name: 'pkgsUnit', label: 'Unit', placeholder: 'e.g. CTNS', half: true, group: 'ship' },
   { name: 'containerNo', label: 'Container No.', half: true, group: 'ship' },
